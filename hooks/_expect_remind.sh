@@ -28,10 +28,14 @@
 # - Instance: the second argument, else brain_instance from _instance.sh when it is loaded, else BRAIN_INSTANCE, else
 #   "unknown". It is resolved only when a reminder or a restart is due, so a write with no match costs no process walk.
 # - Context text: the fixed sentence, at most four matched words (40 characters each) and the place name.
+# - Log (1.9.0, issue #32): every firing adds one line to <agent-config-dir>/brain-kit-state/expect-reminder.log:
+#   time|instance|place|matched words|printed or counted. Until 1.8.0 nothing recorded the firings, so nobody could
+#   say how many of them met a real prediction; with the log the word list can be pruned from what it shows.
+# - BRAIN_SIGNALS=quiet (1.9.0): the reminder is counted in that log and not printed. Unset, it prints as before.
 EXPECT_RX_DEFAULT='expect|estimate|predict|likely|probably|should hold|to watch'
 
 expect_remind() {
-  local where="${1:-the vault}" inst="${2:-}" text found="" now last dir f
+  local where="${1:-the vault}" inst="${2:-}" text found="" now last dir f how
   [ "${BRAIN_EXPECT:-1}" = 1 ] || return 0
   text=$(cat 2>/dev/null) || true
   [ -n "$text" ] || return 0
@@ -55,6 +59,9 @@ expect_remind() {
   last=$(cat "$f" 2>/dev/null) || true; case "$last" in ''|*[!0-9]*) last=0 ;; esac
   [ $((now - last)) -lt 900 ] && return 0
   { mkdir -p "$dir" && echo "$now" > "$f"; } 2>/dev/null || true
+  how=printed; [ "${BRAIN_SIGNALS:-}" = "quiet" ] && how=counted
+  printf '%s|%s|%s|%s|%s\n' "$(date '+%F %T')" "$inst" "${where//|//}" "$found" "$how" >> "$dir.log" 2>/dev/null || true
+  [ "$how" = counted ] && return 0
   printf '%s' "EXPECTATION (a reminder, not a block; carry on): what you just wrote to $where has prediction wording \
 ($found) and no @expect line. If it is a prediction, add one line to the work's own record now: @expect YYYY-MM-DD \
 <what you expect to happen> · measure: <how it will show> · written: $(date +%F). If it is not, do nothing. (Not \

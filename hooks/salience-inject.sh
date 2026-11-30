@@ -53,6 +53,11 @@ N=$(wc -l < "$F" | tr -d ' ')
 # corrections close together, so the hard line now needs BRAIN_SALIENCE_BURST signals (3) inside
 # BRAIN_SALIENCE_WINDOW seconds (5400 = 90 min).
 DG="$ST/salience_day_$(date +%Y%m%d)"; echo "$(date +%s)|$HIT" >> "$DG"; NG=$(wc -l < "$DG" | tr -d ' ')
+# BRAIN_SIGNALS=quiet (1.9.0, issue #32): the matched word is on file (the two lines above) and nothing is printed -
+# no SALIENCE line and no VERDICT block. On the author's install, in one session, 19 firings met a real correction 10
+# times and missed 3 corrections that carried none of the words; the day file is what such a count is made from.
+# Unset, the hook prints as before.
+[ "${BRAIN_SIGNALS:-}" = "quiet" ] && exit 0
 BURST="${BRAIN_SALIENCE_BURST:-3}"; WINDOW="${BRAIN_SALIENCE_WINDOW:-5400}"
 RECENT=$(awk -F'|' -v n="$(date +%s)" -v w="$WINDOW" '($1+0) > n-w {c++} END{print c+0}' "$DG")
 if [ "$RECENT" -ge "$BURST" ]; then

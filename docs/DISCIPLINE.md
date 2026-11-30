@@ -103,7 +103,8 @@ Each session declares an owner via the `instance:` frontmatter field, and each h
 focus file. One folder, one owner: two sessions writing the same note is how you get a merge
 conflict inside your memory. See [MULTI_INSTANCE.md](MULTI_INSTANCE.md).
 
-Keep the focus file small. It is re-injected on every prompt, so it is the most expensive text
+Keep the focus file small. It is re-injected every time it changes and after every compaction (on every
+prompt until 1.8.0, and with `BRAIN_QUIET=0`), so it is the most expensive text
 in the vault per byte: current state, the pointer to today's hub record, open items - and
 nothing that a decision record already holds. We measured a focus file that had grown into a
 59-kilobyte diary line costing 96 kilobytes of injected context on every prompt, for every instance that

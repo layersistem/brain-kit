@@ -17,11 +17,15 @@ SESSION_ROOT="${CLAUDE_PROJECT_DIR:-$PWD}"
 BRAIN_ROOT="${BRAIN_ROOT:-$HOME/brain}"
 VAULT="${BRAIN_DIR:-$BRAIN_ROOT/vault}"
 INPUT=$(cat)
-{ read -r SRC; read -r TP; } < <(printf '%s' "$INPUT" | python3 -c 'import sys,json
+{ read -r SRC; read -r TP; read -r SID; } < <(printf '%s' "$INPUT" | python3 -c 'import sys,json
 try:
-    o=json.load(sys.stdin); print(o.get("source","")); print((o.get("transcript_path","") or "").replace("\n",""))
-except Exception: print(""); print("")' 2>/dev/null)
+    o=json.load(sys.stdin); print(o.get("source","")); print((o.get("transcript_path","") or "").replace("\n","")); print(o.get("session_id","") or "")
+except Exception: print(""); print(""); print("")' 2>/dev/null)
 [ "$SRC" != "compact" ] && exit 0
+# 1.9.0 (issue #32): the quiet hooks do not print a block again while it is unchanged, and they remember what they
+# showed in brain-kit-state/quiet_<session>_*. A compaction takes those blocks out of the context, so the marks go too
+# and each block is printed once more on the next prompt.
+case "$SID" in ""|*[!A-Za-z0-9-]*) ;; *) rm -f "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/brain-kit-state/quiet_${SID}_"* 2>/dev/null ;; esac
 TP=$(brain_fp "$TP")
 . "$(dirname "$0")/_instance.sh" 2>/dev/null; I="$(pid_instance 2>/dev/null)"; [ -z "$I" ] && I="${BRAIN_INSTANCE:-}"   # session-bound identity first (see _instance.sh)
 if [ -z "$I" ]; then

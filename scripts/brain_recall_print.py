@@ -16,6 +16,8 @@ stdin: the JSON list produced by brain_recall.py. stdout: the text block. Everyt
                            BRAIN_STALE_DAYS (30) unless the basis is measured (on by default since 1.8.0, issue #29;
                            0 turns it off; issue #14)
   BRAIN_RECALL_FLOOR       1 prints a docs hit below the floor as its title line only (off by default; issue #14)
+  BRAIN_QUIET              on unless 0 (1.9.0, issue #32): strong matches only, at most three, title and path without
+                           the excerpt lines, no belief lines, a short header; see "Quiet" below
 
 Why a separate file (7 Sep 2026): this used to live inside the hook as a single-quoted `python3 -c '...'` block.
 One apostrophe in a comment broke the quoting, the hook errored, and because it is a global UserPromptSubmit hook
@@ -56,6 +58,34 @@ def fair_unrelated(t, nm, ptoks):
 
 def handover(nm):
     return bool(HUB_RX.search((nm or "").translate(_TR).lower()))
+
+
+# ---- Quiet (1.9.0, issue #32; BRAIN_QUIET, on unless 0). Measured on the author's install before the change: over
+# five prompts recall listed twenty-three notes and one of them was opened; the fair matches and the belief lines that
+# came back on every prompt were most of that text. With quiet on, the record list is the strong matches, at most
+# QUIET_MAX of them, each as its title line with the path and without the excerpt; belief lines are not printed; a
+# docs hit that is only there by the docs pull is left out; the header says what was shown and how many were not.
+# The names of what was left out go to <agent-config-dir>/brain-kit-state/recall-quiet.log, one line per recall:
+# epoch|session|shown|left out, where a "+" in front of a name marks one that was over the cap. Without that file
+# nothing could answer "was a note that got cut needed later".
+# Strength needs the dense engine: a BM25-only hit has no cosine and always reads FAIR. So in a turn where the dense
+# engine did not answer, nothing is cut by strength and the list is 1.8.0's, shortened to QUIET_MAX lines. A manual
+# search (scripts/brain-search, BRAIN_RECALL_FORCE=1) is never filtered: it is a deliberate lookup.
+QUIET_MAX = 3
+
+
+def _quiet():
+    return os.environ.get("BRAIN_QUIET", "1") != "0" and os.environ.get("BRAIN_RECALL_FORCE", "0") != "1"
+
+
+def _quiet_log(shown, left):
+    try:
+        os.makedirs(state_dir(), exist_ok=True)
+        clean = lambda names: ",".join(str(n).replace("|", "/").replace(",", ";") for n in names)
+        with open(os.path.join(state_dir(), "recall-quiet.log"), "a", encoding="utf-8") as fh:
+            fh.write("%d|%s|%s|%s\n" % (time.time(), _sid() or "-", clean(shown), clean(left)))
+    except Exception:
+        pass
 
 
 def state_dir():
@@ -129,7 +159,8 @@ def _sweep_seen():
         cut = time.time() - 2 * 86400
         d = state_dir()
         for f in os.listdir(d):
-            if f.startswith(("seen_", "seen2_")) and f.endswith(".json") and os.path.getmtime(os.path.join(d, f)) < cut:
+            mine = (f.startswith(("seen_", "seen2_")) and f.endswith(".json")) or f.startswith("quiet_")   # quiet_: the 1.9.0 "already shown" marks
+            if mine and os.path.getmtime(os.path.join(d, f)) < cut:
                 os.remove(os.path.join(d, f))
     except Exception:
         pass
@@ -303,6 +334,20 @@ def main():
     if os.environ.get("BRAIN_VERDICT", "1") != "0":
         vt = toks(os.environ.get("RECALL_PROMPT_TEXT", ""))
         rest = [x for x in rest if not (handover(x.get("note", "")) and fair_unrelated(tier(x), x.get("note", ""), vt))]
+    quiet = _quiet()
+    left = []                                # quiet: names not shown, for the log
+    if quiet:
+        if dense_ok:                         # strength can be told only when the dense engine answered this turn
+            left += [x.get("note", "?") for x in rest if tier(x) != "STRONG"]
+            rest = [x for x in rest if tier(x) == "STRONG"]
+            pulled = [x for x in docs if x.get("wiki_pull") and tier(x) != "STRONG"]
+            left += [x.get("note", "?") for x in pulled]
+            docs = [x for x in docs if x not in pulled]
+        left += ["+" + x.get("note", "?") for x in rest[QUIET_MAX:]]
+        rest = rest[:QUIET_MAX]
+    if quiet and left and not docs and not rest:
+        print("AUTO-RECALL: no strong match (%d fair not shown)." % len(left))
+        _quiet_log([], left)
     if not docs and not rest:
         # Everything was filtered: print nothing at all. The "no matching note" line is not printed either -
         # notes did match, they were just shown a moment ago, and saying otherwise would be a lie the model
@@ -315,11 +360,21 @@ def main():
         _sweep_seen()
         return
     tiers = [tier(x) for x in docs + rest]        # the count describes the lines actually printed
-    print("AUTO-RECALL (closest to this message - trust order DOCS -> CODE -> RECORD(notes/memory); "
-          "use it before re-deriving or reverse-engineering anything) - confidence: %d strong, %d fair"
-          " - score: d=cosine, b=BM25 ratio, bd=RRF%s:" % (
-              tiers.count("STRONG"), tiers.count("FAIR"),
-              "" if dense_ok else " - dense engine did not answer (BM25 only; check brain_searchd on 8799)"))
+    if quiet:
+        over = len([n for n in left if n.startswith("+")])
+        fair = len(left) - over
+        print("AUTO-RECALL - confidence: %d strong, %d fair%s%s - score: d=cosine, b=BM25 ratio, bd=RRF%s:" % (
+            tiers.count("STRONG"), tiers.count("FAIR"),
+            " - %d fair not shown" % fair if fair else "",
+            " - %d more not shown (cap %d)" % (over, QUIET_MAX) if over else "",
+            "" if dense_ok else " - dense engine did not answer (BM25 only; check brain_searchd on 8799)"))
+        _quiet_log([x.get("note", "?") for x in docs + rest], left)
+    else:
+        print("AUTO-RECALL (closest to this message - trust order DOCS -> CODE -> RECORD(notes/memory); "
+              "use it before re-deriving or reverse-engineering anything) - confidence: %d strong, %d fair"
+              " - score: d=cosine, b=BM25 ratio, bd=RRF%s:" % (
+                  tiers.count("STRONG"), tiers.count("FAIR"),
+                  "" if dense_ok else " - dense engine did not answer (BM25 only; check brain_searchd on 8799)"))
     # Docs-topic marker: a real (not pulled) docs hit means this prompt is about the documented system. A Stop hook can
     # read the marker and refuse to end the turn until a doc was actually opened. Written as a hash of the prompt so the
     # gate can match it to the same turn; removed when the topic moves on. Optional - nothing else depends on it.
@@ -338,7 +393,8 @@ def main():
         # dense engine scored under BRAIN_DENSE_MIN, keeps its title line and loses the body, like a FAIR note.
         # A BM25-only hit has no cosine to judge by and keeps its body.
         floor = os.environ.get("BRAIN_RECALL_FLOOR") == "1"
-        print("  SOURCE (shared docs - Read the path; a claim about how the system works is built from here and from the code):")
+        print("  SOURCE (shared docs):" if quiet else
+              "  SOURCE (shared docs - Read the path; a claim about how the system works is built from here and from the code):")
         for x in docs:
             h = (x.get("heading") or "").strip()
             x["path"] = wiki_path(x["root"], x["path"].split("/", 1)[1] if "/" in x["path"] else x["path"])
@@ -359,9 +415,11 @@ def main():
                     paths.append(m)
             if paths:
                 print("      code: " + " - ".join(paths[:5]) + "  (docs-to-code bridge: open before judging)")
-    elif has_docs:
+    elif has_docs and not quiet:
         print("  SOURCE (shared docs): no match - if this is a how-does-it-work question, find the doc and open the code.")
-    if rest:
+    if rest and quiet:
+        print("  RECORD (notes/memory/decisions):")
+    elif rest:
         print("  RECORD (notes/memory/decisions - the SOURCE for decisions and history: no 'nothing written / not recorded' verdict before these are opened; for how the system behaves, verify against the code):")
     fresh = os.environ.get("BRAIN_RECALL_FRESHNESS", "1") != "0"   # on unless turned off (1.8.0)
     for x in rest:
@@ -371,7 +429,7 @@ def main():
         if h:
             line += " > " + h
         print(line + "  (" + x["path"] + (freshness(x, vault) if fresh else "") + ")")
-        if t != "STRONG":  # diet: FAIR notes are title + address only
+        if t != "STRONG" or quiet:  # diet: FAIR notes are title + address only; quiet: every note is
             continue
         hint = (x.get("hint") or "").strip()
         if hint:
@@ -381,8 +439,9 @@ def main():
             print("      " + tx)
     # Belief layer (optional): active beliefs tied to the surfaced notes; silent if .index/beliefs.db was never built.
     try:
-        o = subprocess.run([sys.executable, os.path.join(root, "scripts", "beliefs_recall.py")] + [x.get("path", "") for x in rest],
-                           capture_output=True, text=True, timeout=1.5).stdout
+        o = "" if quiet else subprocess.run(
+            [sys.executable, os.path.join(root, "scripts", "beliefs_recall.py")] + [x.get("path", "") for x in rest],
+            capture_output=True, text=True, timeout=1.5).stdout
         if o.strip():
             print(o.rstrip())
     except Exception:

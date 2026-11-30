@@ -12,6 +12,17 @@
 #         BRAIN_FOCUS_MAX     - cap on the whole output in characters (default 8500)
 #         BRAIN_FOCUS_LINE_MAX - longest SUMMARY / NOW line before a warning, and the clip for one line when the
 #                               focus is truncated (default 1500 characters)
+#         BRAIN_QUIET         - on unless 0 (1.9.0, issue #32): a focus file that has not changed since it was shown
+#                               is not printed again, and the git lines are printed when they change
+#
+# 1.9.0 - quiet. Measured on the author's install: a 10,741 character focus file was 68,189 of the 84,086 characters
+# the hooks printed in the turns counted, the same text again and again, and on another instance the git summary
+# alone came to 15,008 characters. With BRAIN_QUIET on (the default) the focus is printed when the
+# file changes and once after every compaction; an unchanged file prints nothing, or one line when its last showing
+# was truncated, because the whole file is then not in context. The git lines follow the same rule on their own
+# mark. The marks are <config>/brain-kit-state/quiet_<session>_FOCUS_<instance> and ..._GIT_<instance>;
+# sessionstart-compact-pointer.sh clears them after a compaction. The long-line warning is printed as before. Without
+# a session id in the hook input nothing is remembered and everything is printed. BRAIN_QUIET=0 is 1.8.0's output.
 #
 # 1.2.0 - the cap. Claude Code does not hand a hook's output to the model when it is longer than about 10,000
 # characters: it saves it to a file and the model gets a 2 KB preview. The old cap was 12,000 bytes and its warning
@@ -28,6 +39,7 @@ SESSION_ROOT="${CLAUDE_PROJECT_DIR:-$PWD}"
 . "$(dirname "$0")/_platform.sh" 2>/dev/null   # Windows: python3, jq, path forms; does nothing elsewhere
 BRAIN_ROOT="${BRAIN_ROOT:-$HOME/brain}"
 VAULT="${BRAIN_DIR:-$BRAIN_ROOT/vault}"
+INPUT=""; [ -t 0 ] || INPUT=$(cat)   # the hook payload (session id for the quiet marks); a run by hand has none
 
 for d in ${BRAIN_ISOLATE_DIRS:-}; do
   case "${SESSION_ROOT:-}" in $d|$d/*) exit 0 ;; esac
@@ -59,13 +71,24 @@ fi
 # The focus file is the CURRENT state plus pointers; history belongs in decision records. A focus that grows into a
 # diary is re-sent on every prompt (measured: a 59 KB summary line cost 96 KB per prompt across every instance).
 # Tasks and git come first in the budget (their own cap: 1,500 characters), the focus gets the rest.
-FOCUS_TAIL=$(
+QUIET=0; [ "${BRAIN_QUIET:-1}" != "0" ] && QUIET=1
+SID=""; ST="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/brain-kit-state"
+if [ "$QUIET" = 1 ] && [ -n "$INPUT" ]; then
+  SID=$(printf '%s' "$INPUT" | python3 -c 'import sys,json
+try: print(json.load(sys.stdin).get("session_id","") or "")
+except Exception: print("")' 2>/dev/null)
+  case "$SID" in *[!A-Za-z0-9-]*) SID="" ;; esac
+  [ -n "$SID" ] && mkdir -p "$ST" 2>/dev/null
+fi
+TASKS_TAIL=$(
   if [ -n "${BRAIN_TODO:-}" ] && [ -f "$BRAIN_TODO" ]; then
     echo ""
     echo "-- OPEN TASKS --"
     awk '/^## OPEN/{f=1;next} /^## (DONE|CLOSED|CANCELLED)/{f=0} f&&/^### /{print "  - " substr($0,5)}' \
       "$BRAIN_TODO" 2>/dev/null | head -6
   fi
+)
+GIT_TAIL=$(
   if [ -n "${BRAIN_PROJECT_GIT:-}" ] && [ -d "$BRAIN_PROJECT_GIT/.git" ]; then
     echo ""
     echo "-- RECENT GIT (mutation evidence; compare it against the open tasks) --"
@@ -73,7 +96,23 @@ FOCUS_TAIL=$(
     git -C "$BRAIN_PROJECT_GIT" status --porcelain 2>/dev/null | head -6 | sed 's/^/  dirty: /'
   fi
 )
+if [ -n "$SID" ] && [ -n "$GIT_TAIL" ]; then   # quiet: the git lines only when they changed
+  GSUM=$(printf '%s' "$GIT_TAIL" | cksum); GF="$ST/quiet_${SID}_GIT_$I"
+  if [ "$(cat "$GF" 2>/dev/null)" = "$GSUM" ]; then GIT_TAIL=""; else printf '%s' "$GSUM" > "$GF" 2>/dev/null; fi
+fi
+NL=$'\n'
+FOCUS_TAIL="$TASKS_TAIL${TASKS_TAIL:+${GIT_TAIL:+$NL}}$GIT_TAIL"   # the blank line between the two sections, as before
 export FOCUS_TAIL
+# Quiet: FOCUS_SHOWN is "full" or "cut" when this very file was shown in this stretch of the session, else empty.
+FOCUS_SHOWN=""; FOCUS_STATE=""; FOCUS_SUM=""
+if [ -n "$SID" ]; then
+  FOCUS_STATE="$ST/quiet_${SID}_FOCUS_$I"; FOCUS_SUM=$(cksum < "$FOCUS" | tr ' ' '-')
+  if [ -f "$FOCUS_STATE" ]; then
+    IFS='|' read -r _fs _fh < "$FOCUS_STATE"
+    [ "$_fs" = "$FOCUS_SUM" ] && FOCUS_SHOWN="$_fh"
+  fi
+fi
+export FOCUS_QUIET="$QUIET" FOCUS_SHOWN FOCUS_STATE FOCUS_SUM
 # The renderer prints everything in one write at its very end, so a failure prints nothing and the fallback below
 # takes over. The here-document is not inside $( ): bash 3.2 (macOS /bin/bash) scans a command substitution's text
 # for quotes and parentheses, here-document or not.
@@ -90,7 +129,11 @@ lines = text.splitlines()
 tail = os.environ.get("FOCUS_TAIL", "")
 if len(tail) > 1500:
     tail = tail[:1500] + "\n  ... [tasks/git trimmed]"
+quiet, shown = os.environ.get("FOCUS_QUIET") == "1", os.environ.get("FOCUS_SHOWN", "")
+statef, fsum = os.environ.get("FOCUS_STATE", ""), os.environ.get("FOCUS_SUM", "")
 head = "CURRENT FOCUS (%s) - from %s; update it whenever the focus changes:" % (inst, rel)
+if quiet:
+    head = "FOCUS (%s) - from %s; printed again only when the file changes:" % (inst, rel)
 rule = []
 first = lines[0] if lines else ""
 now = next((l for l in lines if l.startswith("NOW")), "")
@@ -102,7 +145,19 @@ if long_:
 def assemble(warns, shown, end):
     return "\n".join(warns + [head] + shown + ([end] if end else []) + ([tail] if tail else [])) + "\n"
 out = assemble(rule, ["  " + l for l in lines], "")
-if len(out) > lim:
+how = "full"
+if quiet and shown in ("full", "cut"):
+    # The file has not changed since it was shown in this stretch of the session: no focus lines. Warnings and the
+    # tasks and git lines still go out; with none of them the hook prints nothing at all.
+    how = ""
+    parts = list(rule)
+    if shown == "cut":
+        parts.append("FOCUS (%s): unchanged since it was last shown, and that showing was truncated - the whole file "
+                     "is not in this context: %s" % (inst, path))
+    out = "\n".join(parts + ([tail] if tail else [])).lstrip("\n")
+    out = out + "\n" if out.strip() else ""
+elif len(out) > lim:
+    how = "cut"
     clipped = ["  " + (l if len(l) <= lmax else l[:lmax] + "... [line clipped]") for l in lines]
     end = "  ... TRUNCATED: the whole focus (%d characters) is not in this context - Read %s" % (len(text), path)
     def build(n):
@@ -120,6 +175,12 @@ if len(out) > lim:
             hi = mid - 1
     out = build(lo)[:lim]
 sys.stdout.buffer.write(out.encode("utf-8"))
+if how and statef and fsum:      # after the write: a mark without a showing would hide the focus for good
+    try:
+        with open(statef, "w") as fh:
+            fh.write("%s|%s\n" % (fsum, how))
+    except Exception:
+        pass
 PY
 then   # no python3: a byte cap on the whole output (a byte count is never below the character count), warning first
   OUT=$(echo "CURRENT FOCUS ($I) - from ${FOCUS#$VAULT/}; update it whenever the focus changes:"

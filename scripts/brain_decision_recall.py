@@ -19,6 +19,14 @@ it; showing them before the first write would mean refusing that write once, whi
 Origin (author's install, October 2026): a decision was written while a research note that argued against it sat in
 the vault. Prompt recall showed no strong note in that turn and never ran during the tool turns that followed.
 
+Quiet (1.9.0, issue #32; BRAIN_QUIET, on unless 0). Measured on the author's install before the change: six writes to
+one handover record brought the same seven notes six times, under wording that asked for a line nobody wrote. With
+quiet on the list is shown once per record in a stretch of a session between two compactions (the mark is
+<agent-config-dir>/brain-kit-state/quiet_<session>_DECISION, cleared by hooks/sessionstart-compact-pointer.sh), it
+holds the strong matches only, the wording is informational, and nothing is printed when no note matches strongly.
+The names left out go to brain-kit-state/recall-quiet.log, as for prompt recall. Strength needs the dense engine: in
+a write where it did not answer, the two views are 1.8.0's, still once per record. BRAIN_QUIET=0 is 1.8.0's output.
+
 Output: one JSON object with hookSpecificOutput.additionalContext, because PreToolUse does not pass plain stdout to
 the model. There is no permission decision in it: the write goes through the user's normal permission flow. Any error
 prints nothing. A line per firing goes to <agent-config-dir>/brain-kit-state/decision-recall.log (epoch|file|A|B|widened).
@@ -89,6 +97,20 @@ def main():
     if not hit:
         return
     real, q = hit
+    cfg = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+    name = pathlib.Path(real).name
+    quiet = os.environ.get("BRAIN_QUIET", "1") != "0"
+    sid = str(o.get("session_id") or "")
+    mark = os.path.join(cfg, "brain-kit-state", "quiet_%s_DECISION" % sid) if quiet and re.fullmatch(r"[A-Za-z0-9-]+", sid) else ""
+    shown = set()
+    if mark:
+        try:
+            with open(mark, encoding="utf-8") as fh:
+                shown = set(fh.read().split("\n"))
+        except Exception:
+            shown = set()
+        if name in shown:
+            return                             # this record's list is already in this stretch of the session
     sys.path.insert(0, str(HERE))
     import brain_recall as br                  # imported only for a decision write: every other Write/Edit stays cheap
     try:
@@ -110,17 +132,45 @@ def main():
         return out
 
     rows = ranked(q)
+    dm = float(os.environ.get("BRAIN_DENSE_MIN", "0.62") or 0.62)
+
+    def strong(r):                             # the prompt renderer's test (scripts/brain_recall_print.py)
+        try:
+            return str(r.get("score", "")).endswith("bd") or (r.get("cos") is not None and float(r["cos"]) >= dm)
+        except Exception:
+            return False
+
+    dense = any("d" in str(r.get("score", "")) or r.get("dense_answered") for r, _ in rows)
+    left = []
+    if quiet and dense:                        # strength can be told only when the dense engine answered
+        left = [r.get("note", "?") for r, _ in rows if not strong(r)]
+        rows = [x for x in rows if strong(x[0])]
     a = [x for x in rows if not objection(x[0])][:A_MAX]
     b = [x for x in rows if objection(x[0])][:B_MAX]
     widened = 0
-    if dirs and not b:
+    if mark:
+        try:
+            os.makedirs(os.path.dirname(mark), exist_ok=True)
+            with open(mark, "w", encoding="utf-8") as fh:
+                fh.write("\n".join(sorted(x for x in shown | {name} if x)))
+        except Exception:
+            pass
+    if quiet and dense:
+        try:
+            with open(os.path.join(cfg, "brain-kit-state", "recall-quiet.log"), "a", encoding="utf-8") as fh:
+                clean = lambda names: ",".join(str(n).replace("|", "/").replace(",", ";") for n in names)
+                fh.write("%d|%s|%s|%s|decision:%s\n" % (time.time(), sid or "-", clean(r.get("note", "?") for r, _ in a + b),
+                                                        clean(dict.fromkeys(left)), name))
+        except Exception:
+            pass
+        if not a and not b:
+            return                             # no strong match: nothing to say
+    elif dirs and not b:
         widened = 1
         b = [x for x in ranked(q + " " + os.environ.get("BRAIN_DECISION_WIDEN", WIDEN_DEFAULT)) if objection(x[0])][:B_MAX]
     if not a and not b and not dirs:
         return                                 # objection view switched off and nothing on topic: nothing to say
-    cfg = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
     root = os.environ.get("BRAIN_ROOT") or os.path.expanduser("~/brain")
-    name = pathlib.Path(real).name
     out = ["DECISION-TIME RECALL - %s (this list arrives with the write's result). What the vault already holds on "
            "this decision (a title seen is not a note read: open the ones that bear on it, and if one argues against "
            "the decision, Edit the record to say so):" % name]
@@ -135,6 +185,15 @@ def main():
                    "decision, search by the domain's own name: %s \"<name>\"" % (
                        ", ".join(d.strip("/") + "/" for d in dirs), os.path.join(root, "scripts", "brain-search")))
     out.append("  (off: touch %s)" % os.path.join(cfg, "brain-decision-recall.disabled"))
+    if quiet and dense:
+        out = ["DECISION-TIME RECALL - %s was written. Notes that match it strongly (shown once per record in a "
+               "session; %d fair not shown):" % (name, len(dict.fromkeys(left)))]
+        if a:
+            out.append("  A TOPIC:")
+            out += [line(r, p) for r, p in a]
+        if b:
+            out.append("  B OBJECTION (%s):" % ", ".join(d.strip("/") + "/" for d in dirs))
+            out += [line(r, p) for r, p in b]
     ctx = "\n".join(out)
     if os.environ.get("BRAIN_RECALL_NEUTRALIZE", "1") != "0":   # issue #14: same filter as the prompt recall renderer; on unless turned off (1.8.0)
         sys.path.insert(0, str(HERE))

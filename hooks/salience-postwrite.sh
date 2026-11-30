@@ -6,6 +6,7 @@ INPUT=$(cat)
 ENV_FILE="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/brain-kit.env"   # 1.2.3: same settings source as every other hook
 [ -f "$ENV_FILE" ] && { set -a; . "$ENV_FILE"; set +a; }
 . "$(dirname "$0")/_platform.sh" 2>/dev/null   # Windows: python3, jq, path forms; does nothing elsewhere
+[ "${BRAIN_SIGNALS:-}" = "quiet" ] && exit 0   # 1.9.0 (issue #32): the signal was not printed, so its follow-up is not either
 read -r SID FP < <(printf '%s' "$INPUT" | python3 -c 'import sys,json
 try:
     o=json.load(sys.stdin); print(o.get("session_id",""), (o.get("tool_input") or {}).get("file_path",""))

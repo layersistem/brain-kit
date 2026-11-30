@@ -39,5 +39,6 @@ if [ -n "$SID" ]; then
   # way to see its own session id.
   [ "${BRAIN_SHOW_SESSION:-0}" = "1" ] && LINE="$LINE · session $(printf '%s' "$SID" | cut -c1-8)"
 fi
-echo "$LINE  (resolve relative dates against this line, write them absolute)"
+# 1.9.0 (issue #32): the suffix said the same thing on every prompt. BRAIN_QUIET=0 prints it as before.
+if [ "${BRAIN_QUIET:-1}" != "0" ]; then echo "$LINE"; else echo "$LINE  (resolve relative dates against this line, write them absolute)"; fi
 exit 0

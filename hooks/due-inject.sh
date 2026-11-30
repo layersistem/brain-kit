@@ -18,6 +18,13 @@
 # #29; until 1.7.1 only @expect was read that way, and a note quoting `@due 2026-01-01 example` raised an OVERDUE line
 # on every prompt for good). Backticks pair from the left, the way scripts/brain_expect.py reads them: on a line split
 # at backticks the even fields are code, except a last field after an unclosed backtick.
+# Quiet (1.9.0, issue #32; BRAIN_QUIET, on unless 0): a block that has not changed is not printed again. The block is
+# printed once per day and per stretch of a session between two compactions, and again when its content changes; the
+# mark is <config>/brain-kit-state/quiet_<session>_DUE_<instance>, which sessionstart-compact-pointer.sh clears after a
+# compaction. The header then says what the block is, and an @expect line is tagged without the standing instruction.
+# Measured on the author's install before the change: an overdue expectation came back on every prompt of the day.
+# Without a session id in the hook input nothing is remembered and the block is printed every time. With
+# BRAIN_QUIET=0 the output is 1.8.0's.
 ENV_FILE="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/brain-kit.env"
 SESSION_ROOT="${CLAUDE_PROJECT_DIR:-$PWD}"
 [ -f "$ENV_FILE" ] && { set -a; . "$ENV_FILE"; set +a; }
@@ -44,6 +51,8 @@ epoch() { date -j -f %F "$1" +%s 2>/dev/null || date -d "$1" +%s; }
 ST="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/brain-kit-state"; mkdir -p "$ST"; DAYF="$ST/due_day_$I"
 FIRST=0; [ "$(cat "$DAYF" 2>/dev/null)" = "$TODAY" ] || FIRST=1
 EXP=0; [ "${BRAIN_EXPECT:-1}" = 1 ] && EXP=1
+QUIET=0; [ "${BRAIN_QUIET:-1}" != "0" ] && QUIET=1
+ETAG="EXPECTATION - write the outcome:"; [ "$QUIET" = 1 ] && ETAG="EXPECTATION:"
 PATS=(-e '@due [0-9]'); PATLS=(-e '@due [0-9]\{4\}-[0-9]\{2\}-[0-9]\{2\}')   # one -e per pattern: GNU and BSD grep agree
 [ "$EXP" = 1 ] && { PATS+=(-e '@expect [0-9]'); PATLS+=(-e '@expect [0-9]\{4\}-[0-9]\{2\}-[0-9]\{2\}'); }
 FILES=("$VAULT/focus/_FOCUS_$I.txt")
@@ -60,7 +69,7 @@ MARKAWK='function conv(s,   o, p) {
   if (ex) while ((p = match(s, /@expect [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/))) {
     o = o substr(s, 1, p - 1) "@due " substr(s, p + 8, 10); s = substr(s, p + RLENGTH)
     if (match(s, /^ [0-9][0-9]:[0-9][0-9]/)) { o = o substr(s, 1, 6); s = substr(s, 7) }
-    o = o " EXPECTATION - write the outcome:"
+    o = o " " tag
   }
   s = o s; gsub(/@due [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/, "\n&", s)
   return s
@@ -77,7 +86,7 @@ OUT=$(grep -Hn "${PATLS[@]}" "${FILES[@]}" 2>/dev/null | while IFS= read -r line
   loc=${line%%:*}; rest=${line#*:}; ln=${rest%%:*}; body=${rest#*:}; loc=${loc#$VAULT/}
   # ([[ ]] and not `case`: bash 3.2 cannot parse a case pattern's `)` inside this $( ... ))
   [[ "$FENCED" == *"|$VAULT/$loc:$ln|"* ]] && continue
-  printf '%s\n' "$body" | awk -v ex="$EXP" "$MARKAWK" | grep '^@due ' | while IFS= read -r item; do
+  printf '%s\n' "$body" | awk -v ex="$EXP" -v tag="$ETAG" "$MARKAWK" | grep '^@due ' | while IFS= read -r item; do
   d=${item:5:10}; tail=${item:15}
   hm=$(printf '%s' "$tail" | sed -n 's/^ \([0-9][0-9]:[0-9][0-9]\).*/\1/p')
   txt=$(printf '%s' "$tail" | sed 's/^ \([0-9][0-9]:[0-9][0-9]\)\{0,1\} *//' | cut -c1-140)
@@ -96,6 +105,20 @@ OUT=$(grep -Hn "${PATLS[@]}" "${FILES[@]}" 2>/dev/null | while IFS= read -r line
 done)
 [ "$FIRST" = 1 ] && echo "$TODAY" > "$DAYF"
 [ -n "$OUT" ] || exit 0
+if [ "$QUIET" = 1 ]; then
+  SID=$(printf '%s' "$INPUT" | python3 -c 'import sys,json
+try: print(json.load(sys.stdin).get("session_id","") or "")
+except Exception: print("")' 2>/dev/null)
+  case "$SID" in *[!A-Za-z0-9-]*) SID="" ;; esac
+  if [ -n "$SID" ]; then
+    SUM=$(printf '%s|%s' "$TODAY" "$OUT" | cksum); QF="$ST/quiet_${SID}_DUE_$I"
+    [ "$(cat "$QF" 2>/dev/null)" = "$SUM" ] && exit 0
+    printf '%s' "$SUM" > "$QF" 2>/dev/null
+  fi
+  echo "DUE ($I; shown again only when it changes):"
+  printf '%s\n' "$OUT"
+  exit 0
+fi
 HDR="DUE ($I; mark done by changing @due to @due✓; format: '@due YYYY-MM-DD[ HH:MM] text'; week horizon once a day):"
 [ "$EXP" = 1 ] && case "$OUT" in *"EXPECTATION - write the outcome:"*) HDR="DUE ($I; mark done by changing @due to @due✓; format: '@due YYYY-MM-DD[ HH:MM] text'; week horizon once a day; close an expectation on its line as '@expect✓ held: <what happened>', '@expect✗ missed: <what happened>' or '@expect✓ void: <why it no longer applies>'):" ;; esac
 echo "$HDR"

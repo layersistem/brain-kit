@@ -5,6 +5,79 @@ release is a git tag (`v1.0.0`) - the tag is what the update check reads, and `V
 install is what it compares against. Every tag also has a GitHub Release that carries the same section as
 this file.
 
+## [1.9.0] - 2026-11-30
+
+Quiet hooks (issue #32). The hooks stop repeating themselves: a block that has not changed is not printed again,
+recall shows strong matches only, and the lines that were information lose their standing instructions. On the
+author's install the hook text in front of the model averaged about 6,500 characters per prompt before these changes
+and between 1,150 and 1,500 after; they have run on three instances there since 29 and 30 November 2026, and this
+release is the kit's counterpart of what runs there. One switch, `BRAIN_QUIET`, on by default; `0` gives 1.8.0's
+output. A second switch, `BRAIN_SIGNALS=quiet`, records the two word-triggered reminders without printing them and is
+off unless set. No new hook to wire and nothing to re-run: `scripts/update.sh` brings the code (`UPGRADE.md`, "Coming
+from 1.8.0").
+
+### Changed
+- `hooks/due-inject.sh`: the due block is printed once per day and per stretch of a session between two compactions,
+  and again when its content changes. The header names the block (`DUE (<instance>; shown again only when it
+  changes):`) and an `@expect` line is marked `EXPECTATION:` without the standing "write the outcome". Before, an
+  overdue expectation came back on every prompt of the day.
+- `hooks/_focus_inject.sh`: a focus file that has not changed since it was shown is not printed again; when that last
+  showing was truncated, one line says the whole file is not in context. The git lines are printed when they change.
+  The header is informational, and the long-line warning is printed as before. On the author's install one 10,741
+  character focus file had been 68,189 of the 84,086 characters the hooks printed in the turns counted.
+- `scripts/brain_recall_print.py`: the record list is the strong matches only, at most three, each as its title line
+  with the path and without the excerpt lines; belief lines are not printed; a docs hit that is there only by the
+  docs pull is left out; the header counts what was shown and what was not. When nothing is strong the block is one
+  line, `AUTO-RECALL: no strong match (N fair not shown).` A manual search (`scripts/brain-search`) is not filtered.
+- `scripts/brain_decision_recall.py`: the list is shown once per record in a stretch of a session, holds the strong
+  matches only, in informational wording, and nothing is printed when no note matches strongly. Before, six writes
+  to one handover record brought the same seven notes six times.
+- Strength needs the dense engine: a BM25-only hit has no cosine and always reads FAIR. In a turn where the dense
+  engine did not answer, neither renderer cuts by strength: prompt recall prints 1.8.0's list shortened to three
+  lines, decision-time recall prints 1.8.0's two views. An install without the embedding model keeps its recall.
+  While the dense engine does answer, a note that matches by keywords alone has no cosine, reads FAIR and is not
+  shown; its name is in `recall-quiet.log` and `scripts/brain-search` finds it.
+- `hooks/time-inject.sh`: the clock line no longer ends with the fixed note about relative dates.
+- `hooks/sessionstart-compact-pointer.sh`: after a compaction the "already shown" marks of this session are removed,
+  so the due block, the focus, the git lines and each record's decision-time list appear once more in the new
+  context. The marks are `quiet_<session>_*` files in `<agent-config-dir>/brain-kit-state/`; the renderer sweeps
+  those older than two days.
+
+### Added
+- `brain-kit-state/recall-quiet.log`: one line per recall with the names of the notes shown and the notes left out
+  (`epoch|session|shown|left out`, a `+` in front of a name that was over the cap, and a fifth field
+  `decision:<file>` for decision-time recall). Without it nothing could answer "was a note that got cut needed
+  later".
+- `brain-kit-state/expect-reminder.log`, written by `hooks/_expect_remind.sh`: one line per firing of the expectation
+  reminder (`time|instance|place|matched words|printed or counted`). Until now nothing recorded the firings, so
+  nobody could say how many of them met a real prediction; the word list can now be pruned from what the log shows.
+- `BRAIN_SIGNALS=quiet`: the expectation reminder is counted in its log and not printed, and the correction signal
+  (`hooks/salience-inject.sh`) keeps writing the matched word to its session and day files while the SALIENCE line,
+  the VERDICT block and the follow-up from `hooks/salience-postwrite.sh` are not printed. Unset, both print as in
+  1.8.0.
+
+### Measured
+- Mac (macOS 27.2.1, Apple silicon, 30 November 2026), throwaway home, `./setup.sh --no-embed --no-timers
+  --yes-defaults`: exit code 0 in 1.3 s, `scripts/install-check.sh` five of five. The six prompt hooks were then run
+  for three prompts of one session with nothing changing in between, on a focus file of about 4,000 characters with one overdue
+  item, one open expectation and a project repository, the dense engine unreachable: 4,824 characters on the first
+  prompt and 512 on the second and the third, against 5,431 on every prompt with `BRAIN_QUIET=0`. After a compaction
+  the first prompt printed 4,824 again. Exit code 0 and empty stderr on every run.
+- The same Mac, 31 checks of the items above, each run against the 1.8.0 tree next to this one: 31 of 31 under
+  Homebrew Python 3.14.6 and 31 of 31 under the stock Python 3.9.6, `/bin/bash` 3.2.57. Seven of them compare
+  the output with 1.8.0's: with `BRAIN_QUIET=0` and `BRAIN_SIGNALS` unset the changed hooks and scripts print what
+  1.8.0 prints for the same input. Linux (Ubuntu 24.04, bash 5.2, Python 3.12): 31 of 31.
+- Upgrade on the same Mac: a 1.8.0 install in a second throwaway home, updated with `scripts/update.sh --yes --to
+  v1.9.0` from a local clone: exit code 0, `brain-kit.env` and `settings.json` byte for byte as before,
+  install-check five of five.
+- Linux acceptance run (Ubuntu 24.04 container: clean install, re-install, upgrade from 1.8.0, bash 3.2 syntax,
+  secret scan, recall on a vault of 2,003 notes): 22 of 23, recall median 259 ms. The one failure belongs to the
+  run and shows the rule above at work: the throwaway home reached the build machine's own dense daemon on port
+  8799, which answered for a vault it does not hold, so the control note matched by keywords alone and was not
+  shown. With that daemon out of reach the same check passes and the note is the first line.
+- Not measured on Windows: no machine is available. The changes use `cksum`, `sed`, `awk` and Python, which Git Bash
+  carries, but nothing was run there.
+
 ## [1.8.0] - 2026-11-12
 
 The mechanisms the kit already carried now run by default (issue #29): the verdict ledger, the freshness line and the

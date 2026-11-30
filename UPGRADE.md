@@ -60,6 +60,22 @@ stays, and the previous file is kept as `brain-kit.env.bak.<epoch>`. From 1.2.3 
 those lines (`BRAIN_PROFILE`): a `--minimal` install stays minimal on a re-run without the flag, and
 `--full` switches it back. A re-run never removes a hook entry that is already wired.
 
+### Coming from 1.8.0
+
+No new hook and nothing to re-run: the updater alone brings the code, and `brain-kit.env` needs no new line. Tell the
+user what changed behaviour, because the hooks print less from the first prompt on:
+
+- a block that has not changed is not printed again: the due block, the focus file and the git lines each appear
+  when they change and once after every compaction;
+- prompt recall and decision-time recall show strong matches only (prompt recall at most three, as title lines
+  without the excerpt, and no belief lines); in a turn where the dense engine did not answer, nothing is cut by
+  strength;
+- the clock line no longer ends with the note about relative dates.
+
+`BRAIN_QUIET=0` in `brain-kit.env` gives 1.8.0's output for all of the above. Separately, `BRAIN_SIGNALS=quiet`
+records the correction signal and the expectation reminder without printing them; it is off unless the user sets
+it. An install that uses the belief layer and wants its lines under recall keeps `BRAIN_QUIET=0`.
+
 ### Coming from 1.7.1
 
 No new hook, so the updater alone brings the code. Re-run `setup.sh` for two things only: it seeds
