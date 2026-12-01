@@ -1,5 +1,5 @@
 #!/bin/sh
-# PostToolUse (Read) - usage reinforcement, counted from the right event. When the model opens a note that
+# PostToolUse (Read|Bash) - usage reinforcement, counted from the right event. When the model opens a note that
 # lives in the vault or in a memory root, scripts/brain_usage_count.py adds one to
 # <vault>/.index/recall_counts.json and brain_bm25.py reads that as a small capped boost on the note's rank.
 #
@@ -8,8 +8,14 @@
 # prompt/read pairs, notes at the counter's cap were 71.7% of all injections and were opened 5.4% of the
 # time, against 8.3% for notes below the cap. The multiplier did not change - the event behind it did.
 #
-# Most Read calls are source files, so the payload is checked for a plausible path before anything is
-# started; that keeps the common case at one `case` statement and no child process. Prints nothing: a
+# Since 1.9.1 (issue #34) a Bash call counts too: a note opened with cat, sed, head, tail, less, more, bat or nl is
+# a read like any other, and on the author's install 283 of 382 vault note reads in one two-day window came that
+# way. The Python side takes the .md paths such a command names (a relative path against the call's cwd and a
+# preceding cd). The payload spells the path as the model typed it, so the pre-check below also looks for the
+# vault path with $HOME stripped (a `~/...` spelling) and for the memory root's name.
+#
+# Most Read and Bash calls are source files or commands, so the payload is checked for a plausible path before
+# anything is started; that keeps the common case at one `case` statement and no child process. Prints nothing: a
 # PostToolUse stdout lands in the model's context, and a counter has nothing to say there.
 #
 # Second machine: with BRAIN_RECALL_REMOTE=1 the Python side sends the increment to the dense daemon
@@ -26,8 +32,10 @@ VAULT="${BRAIN_DIR:-$BRAIN_ROOT/vault}"
 export BRAIN_ROOT BRAIN_DIR BRAIN_MEMORY BRAIN_RECALL_REMOTE BRAIN_SEARCHD_URL
 export BRAIN_MEMORY2="${BRAIN_MEMORY2:-$HOME/.claude/projects/$(printf '%s' "${SESSION_ROOT:-}" | tr '/ _' '---')/memory}"
 IN=$(cat)
+VREL="${VAULT#"$HOME"}"                    # "/brain/vault": matches both /home/me/brain/vault and ~/brain/vault in a command
 case "$IN" in
-  *"$VAULT"*|*"/memory/"*) ;;
+  *"$VAULT"*|*"$VREL"*|*"/memory/"*) ;;
+  *tool_name*Bash*.md*) ;;                 # a Bash call that names a .md file by a relative path: the Python side resolves it against cwd
   *) case "${OSTYPE:-}" in msys*|cygwin*) ;; *) exit 0 ;; esac ;;   # Windows: the payload spells the path C:\\..., the script decides
 esac
 CNT="$BRAIN_ROOT/scripts/brain_usage_count.py"

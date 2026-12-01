@@ -3,6 +3,10 @@
 
 stdin: a PostToolUse hook payload. If `tool_name` is Read and `tool_input.file_path` is a markdown note
 inside the vault or a memory root, `<vault>/.index/recall_counts.json[basename]` gains one: {"c": n, "ts": …}.
+If `tool_name` is Bash, the same happens for every .md note a reader command in `tool_input.command` names
+(cat, sed, head, tail, less, more, bat, nl; a relative path is resolved against the payload's `cwd` and a
+preceding `cd`; at most five paths per call) - since 1.9.1, issue #34: on the author's install 283 of 382
+vault note reads in one two-day window came through Bash and the counter saw none of them.
 brain_bm25.py reads that file as a small, capped multiplier (USE_W / USE_CAP), so a note's own reading
 history nudges its future rank.
 
@@ -27,6 +31,7 @@ Env: BRAIN_ROOT (~/brain) . BRAIN_DIR (<root>/vault) . BRAIN_MEMORY (<root>/memo
 import json
 import os
 import re
+import shlex
 import sys
 import tempfile
 import time
@@ -106,21 +111,54 @@ def bump(b):
     return True
 
 
+READERS = {"cat", "sed", "head", "tail", "less", "more", "bat", "nl"}
+OPS = {";", "&&", "||", "|", "&", "(", ")", ">", ">>", "<"}
+
+
+def bash_paths(cmd, cwd):
+    """The .md paths a Bash command's reader words name, absolute. A `cd DIR` earlier in the command is the base of the
+    relative paths after it; $HOME and ~ are expanded; a word with a glob character is left out (it names no one file)."""
+    try:
+        lx = shlex.shlex(cmd.replace("$HOME", os.path.expanduser("~")), posix=True, punctuation_chars=True)
+        lx.whitespace_split = True
+        toks = list(lx)
+    except ValueError:                                # an unbalanced quote: nothing to count
+        return []
+    base, out, words = cwd or os.getcwd(), [], []
+    for tok in toks + [";"]:
+        if tok not in OPS:
+            words.append(tok)
+            continue
+        if words and words[0] == "cd" and len(words) > 1:
+            base = os.path.join(base, os.path.expanduser(words[1]))
+        elif words and os.path.basename(words[0]) in READERS:
+            for w in words[1:]:
+                if w.endswith(".md") and not w.startswith("-") and not any(ch in w for ch in "*?["):
+                    out.append(os.path.normpath(os.path.join(base, os.path.expanduser(w))))
+        words = []
+    return out[:5]
+
+
 def main():
     try:
         o = json.load(sys.stdin)
     except Exception:
         return
-    if (o.get("tool_name") or "") != "Read":
+    tool, ti = o.get("tool_name") or "", o.get("tool_input") or {}
+    if tool == "Read":
+        paths = [ti.get("file_path") or ""]
+    elif tool == "Bash":
+        paths = bash_paths(ti.get("command") or "", o.get("cwd") or "")
+    else:
         return
-    fp = ((o.get("tool_input") or {}).get("file_path")) or ""
-    if not counted(fp):
-        return
-    b = os.path.basename(os.path.abspath(os.path.expanduser(fp)))
-    if REMOTE:
-        urllib.request.urlopen(URL + "/count?" + urllib.parse.urlencode({"name": b}), timeout=2).read()
-        return
-    bump(b)
+    for fp in paths:
+        if not counted(fp):
+            continue
+        b = os.path.basename(os.path.abspath(os.path.expanduser(fp)))
+        if REMOTE:
+            urllib.request.urlopen(URL + "/count?" + urllib.parse.urlencode({"name": b}), timeout=2).read()
+        else:
+            bump(b)
 
 
 if __name__ == "__main__":

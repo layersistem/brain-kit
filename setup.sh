@@ -280,7 +280,7 @@ W=("UserPromptSubmit::::session-instance-bind.sh"   # first: every later hook re
    "PreToolUse::Write|Edit::vault-write-guard.sh"   # issue #14: private mode's write side, silent without its flag file
    "PostToolUse::Write|Edit::salience-postwrite.sh"
    "PostToolUse::Write|Edit::brain-embed-after-write.sh"
-   "PostToolUse::Read::recall-usage-count.sh"       # ranking input: notes the model opened, not ones it was shown
+   "PostToolUse::Read|Bash::recall-usage-count.sh"  # ranking input: notes the model opened (Read, or cat/sed/head/tail in Bash since 1.9.1), not ones it was shown
    "PreCompact::::precompact-snapshot.sh"
    "SessionStart::startup|resume|compact|clear::session-instance-bind.sh"
    "SessionStart::compact::sessionstart-compact-pointer.sh"
@@ -296,8 +296,13 @@ cfg = json.loads(p.read_text() or "{}"); hooks = cfg.setdefault("hooks", {})
 for spec in sys.argv[3:]:
     ev, mt, sc = spec.split("::"); cmd = "bash '%s/%s'" % (hd, sc)
     arr = hooks.setdefault(ev, [])
-    if any(h.get("command") == cmd for g in arr for h in g.get("hooks", [])):
+    cur = next((g for g in arr if any(h.get("command") == cmd for h in g.get("hooks", []))), None)
+    if cur is not None and cur.get("matcher", "") == mt:
         continue                                   # already wired - idempotent re-run
+    if cur is not None:                            # wired under an older release's matcher: move it (1.9.1, recall-usage-count on Read|Bash)
+        cur["hooks"] = [h for h in cur["hooks"] if h.get("command") != cmd]
+        if not cur["hooks"]:
+            arr.remove(cur)
     grp = next((g for g in arr if g.get("matcher", "") == mt), None)
     if grp is None:
         grp = {"matcher": mt, "hooks": []} if mt else {"hooks": []}; arr.append(grp)

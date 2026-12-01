@@ -6,8 +6,9 @@ The file-scan recall in brain_bm25.py re-reads and re-tokenizes every note on ev
 <vault>/.index/brain.db instead: `files` (one row per note, sha-hashed so an unchanged file is
 never re-read), `chunks` (one row per section - BM25 tokens, a 600-char excerpt, the BGE-M3
 vector as a BLOB) and `chunks_fts` (an FTS5 shadow of the BM25 tokens, for fast candidate
-retrieval). A section is the same unit brain_bm25._sections() and brain_embed.chunk_file()
-already agree on, so one table serves both the sparse and the dense engine.
+retrieval). The row unit is brain_embed.pieces(): a `## ` section, or, when a section runs past
+3,400 characters, several pieces of it under the same heading (1.9.1, issue #33; until then a
+section was cut at 4,000 characters). One table serves both the sparse and the dense engine.
 
 brain_bm25.search() takes this path automatically when BRAIN_INDEX=sqlite is set (see
 brain_index_search.py for the actual query, which reuses brain_bm25's own scoring formula -
@@ -15,9 +16,11 @@ FTS5 only narrows the candidate set). brain_searchd.py and brain_search.py read 
 column directly for the dense side. Any failure here should never break recall: `update` is
 called by the write hook so an unchanged file costs one hash comparison, not a re-embed.
 
-Usage: brain_index.py build [--embed] | update [--embed] | embed | stats
+Usage: brain_index.py build [--embed] | update [--embed] [--rechunk] | embed | stats
   build   - full rebuild (drops the existing DB first)
   update  - incremental: only files whose sha changed since the last run are touched
+  --rechunk - re-split every file with the current chunker and keep each vector whose embed text is unchanged
+            (the upgrade step for 1.9.1: only the pieces of a long section are new, the rest keeps its vector)
   --embed - also encode every chunk missing a vector, no time limit (needs the embed extras, see requirements.txt)
   embed   - the background sweeper's vector step (1.2.0): encodes missing vectors under a round budget
             (BRAIN_EMBED_BUDGET seconds, default 110) and commits every batch of 16; the rest waits for the next round
@@ -65,32 +68,34 @@ def file_rows(text, f, tag):
     tokens_all = bm._toks(text[:20000])
     frow = (tag, f.stem, be.sha(text), hint, dord, int(sup), w, bm.note_project(text, tokens_all, f.stem), f.stat().st_mtime)
     crows = []
-    for i, ((h, b), (_, etext)) in enumerate(zip(bm._sections(text), be.chunk_file(text))):
-        hw = max(w, bm.W_MAP["lesson"]) if bm.MARK.search(h) else w
+    for i, (h, b, etext) in enumerate(be.pieces(text)):   # 1.9.1 (#33): a long section becomes several pieces, none cut
+        hw = bm.note_w(f.stem, max(w, bm.W_MAP["lesson"]) if bm.MARK.search(h) else w)  # same cap as the file-scan path
         ctx = (f.stem + " " + h + " " + hint + " " + b)[:4000]
         crows.append((i, h, b[:600], " ".join(bm._toks(ctx)), " ".join(set(bm._toks(f.stem + " " + h + " " + hint))), hw, etext))
     return frow, crows
 
 
 def old_vectors():
-    """One-time migration: embeddings.jsonl (retired) -> {(rel, chunk_id, text): BLOB}, if it still exists."""
+    """One-time migration: embeddings.jsonl (retired) -> {(rel, text): BLOB}, if it still exists."""
     out = {}
     if be.EMB_FILE.exists():
         for line in be.EMB_FILE.read_text().splitlines():
             if line.strip():
                 e = json.loads(line)
                 if "vector" in e:
-                    out[(e["path"], e["chunk_id"], e["text"])] = struct.pack(f"{len(e['vector'])}f", *e["vector"])
+                    out[(e["path"], e["text"])] = struct.pack(f"{len(e['vector'])}f", *e["vector"])
     return out
 
 
-def sync(full=False, embed=False):
+def sync(full=False, embed=False, rechunk=False):
     t0 = time.time(); DB.parent.mkdir(parents=True, exist_ok=True)
     if full and DB.exists():
         DB.unlink()
     con = sqlite3.connect(DB); con.execute("PRAGMA foreign_keys=ON"); con.executescript(SCHEMA)
-    have = dict(con.execute("SELECT rel, sha FROM files"))
-    vecs = {(r, c, t): v for r, c, t, v in con.execute("SELECT rel, chunk_id, embed_text, embedding FROM chunks WHERE embedding IS NOT NULL")}
+    have = {} if rechunk else dict(con.execute("SELECT rel, sha FROM files"))   # --rechunk: every file is split again
+    # A kept vector is keyed by (rel, embed text), not by the chunk's position: when a long section is split into
+    # pieces (1.9.1) the positions after it shift, and a piece whose text did not change keeps its vector.
+    vecs = {(r, t): v for r, t, v in con.execute("SELECT rel, embed_text, embedding FROM chunks WHERE embedding IS NOT NULL")}
     if not vecs:
         vecs = old_vectors()
     seen, changed, n_emb = set(), 0, 0   # n_emb: vectors written by THIS pass (the sweeper logs a run only when > 0)
@@ -103,7 +108,7 @@ def sync(full=False, embed=False):
         con.execute("DELETE FROM chunks WHERE rel=?", (rel,))
         con.execute("INSERT OR REPLACE INTO files(rel,root,note,sha,hint,dord,sup,w,project,mtime) VALUES (?,?,?,?,?,?,?,?,?,?)", (rel,) + frow)
         for c in crows:
-            v = vecs.get((rel, c[0], c[6]))
+            v = vecs.get((rel, c[6]))
             con.execute("INSERT INTO chunks(rel,chunk_id,heading,text600,ctx_tok,name_tok,hw,embed_text,embedding) VALUES (?,?,?,?,?,?,?,?,?)", (rel,) + c + (v,))
     gone = [r for r in have if r not in seen and not (r.startswith("imem/") and not r.startswith(be.IMEM_TAG + "/"))]  # another instance's own imem rows are left alone
     for r in gone:
@@ -115,10 +120,10 @@ def sync(full=False, embed=False):
     # BRAIN_WIKI_EMBED=0 to keep a very large docs tree out of the encoder (it stays searchable by BM25).
     missing = missing_vectors(con)
     if missing and not embed and be.EMB_FILE.exists():  # migration window: an old jsonl on disk can still supply a vector
-        jv = old_vectors(); fill = [(rid, t) for rid, t in missing if any(k[2] == t for k in jv)]
+        jv = old_vectors(); fill = [(rid, t) for rid, t in missing if any(k[1] == t for k in jv)]
         for rid, t in fill:
-            rel_c = con.execute("SELECT rel, chunk_id FROM chunks WHERE id=?", (rid,)).fetchone()
-            v = jv.get((rel_c[0], rel_c[1], t))
+            rel_c = con.execute("SELECT rel FROM chunks WHERE id=?", (rid,)).fetchone()
+            v = jv.get((rel_c[0], t))
             if v is not None:
                 con.execute("UPDATE chunks SET embedding=? WHERE id=?", (v, rid)); missing = [m for m in missing if m[0] != rid]
     if missing and embed:
@@ -231,7 +236,7 @@ if __name__ == "__main__":
     if cmd == "build":
         sync(full=True, embed="--embed" in a)
     elif cmd == "update":
-        sync(full=False, embed="--embed" in a)
+        sync(full=False, embed="--embed" in a, rechunk="--rechunk" in a)
     elif cmd == "embed":
         embed_only()
     elif cmd == "stats":

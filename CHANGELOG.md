@@ -5,6 +5,67 @@ release is a git tag (`v1.0.0`) - the tag is what the update check reads, and `V
 install is what it compares against. Every tag also has a GitHub Release that carries the same section as
 this file.
 
+## [1.9.1] - 2026-12-01
+
+Four ranking fixes that have run on the author's install since September (issues #30, #33, #34, #35): the index no
+longer loses the tail of a long section, the dense engine applies the superseded penalty that BM25 already applied, a
+note opened from a shell command counts as read, and a note whose name says it summarises never weighs more than
+`hub`. No new hook. One wiring line changes (`recall-usage-count.sh` on `Read|Bash`) and the index is split once more
+with the new chunker: both steps are in `UPGRADE.md`, "Coming from 1.9.0".
+
+### Fixed
+- `scripts/brain_embed.py`, `scripts/brain_index.py` (#33): a section longer than 4,000 characters was cut and its
+  tail was in no chunk, so neither engine could find it. `pieces()` splits such a section into consecutive pieces of
+  at most 3,400 characters under the same heading (cut at blank lines, then at line ends, then by character; a piece
+  after the first starts with the heading line), and the index stores one row per piece. On one 37,822-character
+  record of the author's vault, 12 sections: 12 chunks and 28,275 characters before, three of them cut and 25.1% of
+  the file in no chunk; 18 pieces and 37,756 characters after, nothing cut. `chunk_file()` stays as a name and returns
+  the same pieces. `brain_index.py update --rechunk` splits every file again and keeps each vector whose text did not
+  change, so the upgrade re-embeds only the pieces of long sections. The file-scan path (`brain_bm25._corpus`, used
+  when `BRAIN_INDEX` is not `sqlite`) still cuts at 4,000 characters; its comment says so.
+- `scripts/brain_searchd.py` (#35): the dense daemon ranked by cosine alone, so a note whose `status:` says it is
+  superseded (or that carries `superseded-by:`) lost nothing on that side while both BM25 paths halved its score. The
+  daemon now reads `files.sup` with the row and multiplies the cosine by `SUP_W` (0.5, the value `brain_bm25` uses)
+  before ordering, so the fusion sees the penalised value. No age decay on the dense side, as before: the cosine is
+  compared with absolute thresholds there.
+- `hooks/recall-usage-count.sh`, `scripts/brain_usage_count.py`, `setup.sh` (#34): a note opened with `cat`, `sed`,
+  `head`, `tail`, `less`, `more`, `bat` or `nl` in a Bash call now counts as read. The hook is wired on `Read|Bash`;
+  the Python side takes the `.md` paths the command names, a relative path against the call's working directory and
+  a preceding `cd`, at most five per call. On the author's install 283 of 382 vault note reads in one two-day window
+  came through Bash, and the counter saw none of them.
+- `scripts/brain_bm25.py`, `scripts/brain_index.py` (#30): a note whose name says it summarises (hub, handoff,
+  handover, closing, compact) never weighs more than `hub` (0.85), whatever its `weight:` tag says, and the index's
+  `hw` column carries the same cap. Measured on the author's vault over 12 prompts: of the 16 top-5 slots the
+  multiplier moved, 4 were instance hubs tagged canon and off topic; after the cap, 0. `README.md` and
+  `docs/DISCIPLINE.md` say so.
+
+### Measured
+- Linux (Ubuntu 24.04, bash 5.2, Python 3.12, numpy 1.26), 16 checks of the items above against the 1.9.0 tree in a
+  throwaway home (`sinama191.sh`): 16 of 16. Among them: a 9,000-character section becomes 11 index rows where 1.9.0
+  stored 4 and a short note keeps its 3; a word in that section's tail is found by BM25 over the index in 1.9.1 and not
+  in 1.9.0; `update --rechunk` keeps the vector of every unchanged piece and invents none; a `cat` and a `sed` after
+  `cd ~/...` in a Bash call each add one to the counter, a `Read` adds one as before, an `ls` adds nothing; the dense
+  daemon returns 0.5 for a superseded note and 1.0 for the live copy of the same text where 1.9.0 returned 1.0 for
+  both; a canon-tagged hub page is stored with `hw` 0.85. The wiring step was run against a settings file that held
+  the hook under `Read` next to a user's own hook: the kit hook moved to `Read|Bash`, the user's stayed, a second run
+  changed nothing.
+- Mac (macOS 27.2.1, Apple silicon, bash 3.2.57, 1 December 2026), the same 16 checks in a throwaway directory, both
+  trees unpacked from archives, nothing installed: 16 of 16 under the stock Python 3.9.6 (numpy from the user site),
+  and 14 of 14 under Homebrew Python 3.14.6 with the two dense checks skipped because that interpreter has no numpy.
+  The first stock-Python run read 14 of 16: the check script had looked for numpy under the caller's home and then run
+  the checks under a throwaway one, where the user site is not on the path; the script now passes the real user base
+  through and looks for numpy where the checks run.
+- Linux acceptance run (Ubuntu 24.04 container: README prerequisites, clean install, re-install, upgrade from 1.9.0,
+  bash 3.2 syntax, secret scan, recall on a vault of 2,003 notes): 23 of 23. Clean install in 3 s with 20 hook entries;
+  a re-install keeps the user's own lines and entries; the upgrade from a 1.9.0 install moves the usage hook from
+  `Read` to `Read|Bash` and leaves the other 20 entries and the user's three env values as they were; recall median
+  229 ms over 2,003 notes, the positive check finds a note written a moment earlier in 199 ms. The first run of the
+  same suite read 20 of 23: its one real failure was that upgrade check, which found the hook still under `Read`; the
+  wiring change above came out of it, and the other two non-passes were the container failing to fetch the archive's
+  package index at that moment.
+- Not measured on Windows: no machine is available. The changes are Python and one `case` line in a POSIX shell
+  script; nothing was run there.
+
 ## [1.9.0] - 2026-11-30
 
 Quiet hooks (issue #32). The hooks stop repeating themselves: a block that has not changed is not printed again,

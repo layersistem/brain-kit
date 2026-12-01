@@ -42,6 +42,13 @@ sit at a different level than the vault - one measured case had gold passages at
 English technical wiki while the vault's own gold started at 0.61 - so the fusion gate is also settable
 per root tag: `BRAIN_DENSE_JOIN_ROOTS="wiki=0.48,wiki2=0.50"`. Roots not listed keep `BRAIN_DENSE_JOIN`.
 
+What the daemon does to a cosine before it orders (1.9.1): a note whose `status:` says it is superseded, or that
+carries a `superseded-by:` line (`files.sup`, set by `brain_index.py` from `brain_bm25._meta`), has its cosine
+multiplied by `SUP_W` (0.5), the same multiplier both BM25 paths apply to their score. Until 1.9.1 the dense side
+ranked by cosine alone and a superseded note lost nothing there (issue #35). Nothing else is applied on this side: no
+age decay, because the cosine is then compared with the absolute thresholds above, and an age factor pushed old but
+correct notes under them when it was tried (measured 22 September 2026: MRR 0.750 to 0.617 on a 15-query set).
+
 ## Running it as a service
 
 macOS (launchd) - `~/Library/LaunchAgents/com.example.brain-searchd.plist`:

@@ -27,6 +27,10 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import brain_wiki as bw
 import brain_usage_count as buc   # /count: the usage counter's single-writer endpoint
+try:
+    from brain_bm25 import SUP_W  # the superseded penalty, one value for both engines (issue #35)
+except Exception:
+    SUP_W = 0.5
 
 BRAIN_ROOT = pathlib.Path(os.environ.get("BRAIN_ROOT", os.path.expanduser("~/brain")))
 VAULT = pathlib.Path(os.environ.get("BRAIN_DIR", str(BRAIN_ROOT / "vault")))
@@ -44,24 +48,31 @@ EMB_MAX_TOKENS = int(os.environ.get("BRAIN_EMB_MAX_TOKENS", "192"))
 Q_MAX_CHARS = int(os.environ.get("BRAIN_Q_MAX_CHARS", "1500"))
 PORT = int(os.environ.get("BRAIN_SEARCHD_PORT", "8799"))
 _LOCK = threading.Lock()
-_S = {"mtime": 0.0, "entries": [], "mat": None, "loaded_at": 0.0}
+_S = {"mtime": 0.0, "entries": [], "mat": None, "mult": None, "loaded_at": 0.0}
 _RELOADING = {"on": False}
 
 
 def _load_blocking(mt):
     """brain.db -> memory: a read-only connection against brain_index.py's `chunks` table."""
-    ent, vecs = [], []
+    ent, vecs, mult = [], [], []
     with sqlite3.connect(f"file:{EMB_FILE}?mode=ro", uri=True) as c:
-        for rel, note, heading, text, dord, blob in c.execute(
-                "SELECT c.rel, f.note, c.heading, c.text600, f.dord, c.embedding FROM chunks c JOIN files f ON f.rel = c.rel "
+        for rel, note, heading, text, dord, sup, blob in c.execute(
+                "SELECT c.rel, f.note, c.heading, c.text600, f.dord, f.sup, c.embedding FROM chunks c JOIN files f ON f.rel = c.rel "
                 "WHERE c.embedding IS NOT NULL ORDER BY c.id"):
             # dord (the note's frontmatter date, brain_bm25._date_ord's scale) rides along so a dense-only
             # hit can be weighed for freshness in the fusion, the way a BM25 hit already can.
-            ent.append({"path": rel, "note": note, "heading": heading or "", "text": text or "", "dord": dord})
+            ent.append({"path": rel, "note": note, "heading": heading or "", "text": text or "", "dord": dord, "sup": bool(sup)})
             vecs.append(np.frombuffer(blob, dtype="float32"))
+            # The superseded penalty (issue #35): a note whose status line says it is replaced or stale (files.sup,
+            # read by brain_bm25._meta) has its cosine multiplied by SUP_W before ordering, as both BM25 paths do to
+            # their score. Until 1.9.1 the dense half ranked by cosine alone and a superseded note lost nothing here.
+            # No age decay on this side: the cosine is compared with absolute thresholds in the fusion (DENSE_MIN,
+            # DENSE_JOIN), and an age factor pushed old but correct notes under them when it was tried.
+            mult.append(SUP_W if sup else 1.0)
     with _LOCK:
         _S["entries"] = ent
         _S["mat"] = np.vstack(vecs) if vecs else None
+        _S["mult"] = np.array(mult, dtype="float32") if mult else None
         _S["mtime"], _S["loaded_at"] = mt, time.time()
     print(f"brain_searchd: index loaded, {len(ent)} chunks", flush=True)
 
@@ -108,11 +119,13 @@ def search(q, k=5, scope=""):
     q = q[:Q_MAX_CHARS]                  # long-prompt cap; see the EMB_MAX_TOKENS note
     _load()
     with _LOCK:
-        ent, mat = _S["entries"], _S["mat"]
+        ent, mat, mult = _S["entries"], _S["mat"], _S.get("mult")
     if mat is None:
         return []
     qv = np.array(EMB.encode([q], normalize_embeddings=True)[0], dtype="float32")
     cos = mat @ qv
+    if mult is not None:
+        cos = cos * mult                 # superseded penalty, then the ordering below sees the penalised value
     out, seen = [], set()
     for i in cos.argsort()[::-1]:
         e = ent[i]

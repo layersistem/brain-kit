@@ -60,6 +60,36 @@ stays, and the previous file is kept as `brain-kit.env.bak.<epoch>`. From 1.2.3 
 those lines (`BRAIN_PROFILE`): a `--minimal` install stays minimal on a re-run without the flag, and
 `--full` switches it back. A re-run never removes a hook entry that is already wired.
 
+### Coming from 1.9.0
+
+The updater brings the code. Two steps follow, and neither happens by itself:
+
+1. **One hook's matcher.** `recall-usage-count.sh` now belongs on `PostToolUse` with the matcher `Read|Bash`. Re-run
+   `setup.sh` from the new tree: since 1.9.1 the wiring step moves a hook that sits under another matcher into the
+   group the release expects (it still never removes an entry you added, and your other lines stay). Without a re-run,
+   change that one entry in `<agent-config-dir>/settings.json` by hand or with this:
+
+```bash
+python3 - "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" <<'PY'
+import json, sys, pathlib
+p = pathlib.Path(sys.argv[1]); cfg = json.loads(p.read_text()); n = 0
+for g in cfg.get("hooks", {}).get("PostToolUse", []):
+    hs = g.get("hooks", [])
+    if g.get("matcher") == "Read" and hs and all("recall-usage-count.sh" in h.get("command", "") for h in hs):
+        g["matcher"] = "Read|Bash"; n += 1
+p.write_text(json.dumps(cfg, indent=2)); print("changed", n, "group(s)")
+PY
+```
+
+2. **Split the index once more.** A long section is now stored as several pieces, and an unchanged file is otherwise
+   not touched by the incremental update. Run `python3 "$BRAIN_ROOT/scripts/brain_index.py" update --rechunk` once (the
+   venv's Python if you have one): every file is split again, every vector whose text did not change is kept, and only
+   the new pieces wait for the sweeper's next rounds.
+
+Tell the user what changed in the ranking: the tail of a long section can now be found, a note marked superseded
+ranks lower on the dense side too, a note opened with `cat` or `sed` in a shell command counts as read, and a page
+whose name says it summarises (hub, handover, closing, compact) never outranks the notes it summarises.
+
 ### Coming from 1.8.0
 
 No new hook and nothing to re-run: the updater alone brings the code, and `brain-kit.env` needs no new line. Tell the
