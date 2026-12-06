@@ -44,6 +44,10 @@ what they mean (full table: README "What gets injected, and when"):
   no record, is unknown or is being waited for, and you never searched for that name this turn, the
   turn is blocked with the two searches to run: `brain-search "<name>"` and `gh issue list --search`.
   Search by the name you resolved during the work, not by the words of the prompt.
+- **delivery gate** (`delivery-gate-stop.sh`, end of turn, 1.9.2) - if your answer ends on a check you say you
+  did not do ("not tested", "unverified") or on an option handed back ("let me know if", "want me to"), the turn
+  is blocked once: do the thing now if it is inside the task, record it if it is outside, never offer it, and add
+  at most two lines - do not rewrite or repeat the answer already on screen.
 - **AUTO-RECALL** - notes closest to your prompt, tagged STRONG (both engines agree) or FAIR
   (title only). "no note matched this sentence" is not proof that nothing is recorded: search by the
   concrete name with `brain-search` first; if that finds nothing either, say you don't know - don't

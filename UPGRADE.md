@@ -60,6 +60,23 @@ stays, and the previous file is kept as `brain-kit.env.bak.<epoch>`. From 1.2.3 
 those lines (`BRAIN_PROFILE`): a `--minimal` install stays minimal on a re-run without the flag, and
 `--full` switches it back. A re-run never removes a hook entry that is already wired.
 
+### Coming from 1.9.1
+
+The updater brings the code. One step follows for a `full` install, and it does not happen by itself:
+
+1. **Two hook entries.** 1.9.2 adds a Stop hook, `delivery-gate-stop.sh`, and moves `vault-write-guard.sh` from the
+   matcher `Write|Edit` to `Write|Edit|MultiEdit|NotebookEdit`. Re-run `setup.sh` from the new tree: the wiring step
+   adds the entry that is missing and moves the one under the older matcher (it never removes an entry you added, and
+   your other lines stay). A `--minimal` install has no Stop gates and needs only the matcher move, which the same
+   re-run does. Without a re-run, make the two changes in `<agent-config-dir>/settings.json` by hand.
+
+Nothing else: the due block's lines-only output, the shared env loader, the apostrophe fix in `setup.sh`, the retry
+in `brain_consolidate.py --llm` and the `brain_verdict.py` fix are code, and `scripts/update.sh` brings them.
+
+Tell the user what changed: the due block repeats only its new lines; an answer that ends on "not tested" or "let me
+know if" is sent back once to finish or to record; a plain line in `brain-kit.env` no longer overrides a variable
+they exported; a vault path with an apostrophe installs; private mode now sees MultiEdit and NotebookEdit.
+
 ### Coming from 1.9.0
 
 The updater brings the code. Two steps follow, and neither happens by itself:

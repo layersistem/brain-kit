@@ -4,7 +4,7 @@
 # should not file it as routine. Warning only; touches no file.
 INPUT=$(cat)
 ENV_FILE="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/brain-kit.env"   # 1.2.3: same settings source as every other hook
-[ -f "$ENV_FILE" ] && { set -a; . "$ENV_FILE"; set +a; }
+. "$(dirname "$0")/_env.sh" 2>/dev/null   # brain-kit.env, an exported value wins over every line form (1.9.2, #24)
 . "$(dirname "$0")/_platform.sh" 2>/dev/null   # Windows: python3, jq, path forms; does nothing elsewhere
 [ "${BRAIN_SIGNALS:-}" = "quiet" ] && exit 0   # 1.9.0 (issue #32): the signal was not printed, so its follow-up is not either
 read -r SID FP < <(printf '%s' "$INPUT" | python3 -c 'import sys,json

@@ -15,7 +15,7 @@ ENV_FILE="$CFG/brain-kit.env"
 SESSION_ROOT="${CLAUDE_PROJECT_DIR:-$PWD}"          # scope from the session's project, never the shell cwd
 # Private mode (issue #14): brain-recall.off reads no note into this session; prompt recall prints the visible line.
 [ -f "$SESSION_ROOT/.claude/brain-recall.off" ] || [ -f "$CFG/brain-recall.off" ] && exit 0
-[ -f "$ENV_FILE" ] && { set -a; . "$ENV_FILE"; set +a; }
+. "$(dirname "$0")/_env.sh" 2>/dev/null   # brain-kit.env, an exported value wins over every line form (1.9.2, #24)
 . "$(dirname "$0")/_platform.sh" 2>/dev/null   # Windows: python3, jq, path forms; does nothing elsewhere
 [ "${BRAIN_DECISION_RECALL:-1}" = "0" ] && exit 0
 IN=$(cat)

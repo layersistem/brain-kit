@@ -8,7 +8,7 @@
 # class of failure mechanically impossible rather than relying on the model noticing it. Set
 # BRAIN_PERSEVERATION_GUARD=0 to disable.
 ENV_FILE="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/brain-kit.env"
-[ -f "$ENV_FILE" ] && { set -a; . "$ENV_FILE"; set +a; }
+. "$(dirname "$0")/_env.sh" 2>/dev/null   # brain-kit.env, an exported value wins over every line form (1.9.2, #24)
 . "$(dirname "$0")/_platform.sh" 2>/dev/null   # Windows: python3, jq, path forms; does nothing elsewhere
 INPUT=$(cat)
 [ "${BRAIN_PERSEVERATION_GUARD:-1}" = "0" ] && exit 0

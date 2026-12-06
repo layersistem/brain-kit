@@ -2,7 +2,7 @@
 # brain-kit installer - persistent memory + consolidation for Claude Code and other agent CLIs.
 # Usage: ./setup.sh [--minimal|--full] [--no-embed] [--project=DIR] [--context-window=<N|auto>] [--self-compact=<session|no>]
 #                   [--caveman=<yes|no>] [--desk-repos="owner/a owner/b"] [--no-timers] [--yes-defaults]
-#   --minimal          16 of the 20 hook entries: no postwrite check, no mutation log, no Stop gates; no consolidation skill.
+#   --minimal          16 of the 21 hook entries: no postwrite check, no mutation log, no Stop gates; no consolidation skill.
 #                      Recorded as BRAIN_PROFILE in brain-kit.env, so a re-run keeps it; --full switches back.
 #   --no-embed         BM25 recall only: no torch, no model download, embedding hook and sweeper stay idle
 #   --project=DIR      the project whose .claude/settings.json and CLAUDE.md the opt-ins touch (default:
@@ -78,7 +78,7 @@ BRAIN_ROOT="$(posix "$BRAIN_ROOT")"; CLAUDE_DIR="$(posix "$CLAUDE_DIR")"; PROJEC
 # wired in settings.json and none of the four full-only entries is.
 if [ -z "$PROFILE" ] && [ -z "${BRAIN_PROFILE:-}" ] && [ -z "${PREV_BRAIN_PROFILE:-}" ] && [ -f "$CLAUDE_DIR/settings.json" ] \
    && grep -q "_auto_retrieve\.sh" "$CLAUDE_DIR/settings.json" \
-   && ! grep -qE "(postwrite-check|observe-mutations|identical-answer-stop|unsearched-absence-stop)\.sh" "$CLAUDE_DIR/settings.json"; then
+   && ! grep -qE "(postwrite-check|observe-mutations|identical-answer-stop|unsearched-absence-stop|delivery-gate-stop)\.sh" "$CLAUDE_DIR/settings.json"; then
   PREV_BRAIN_PROFILE=minimal
 fi
 [ -n "$PROFILE" ] || PROFILE="${BRAIN_PROFILE:-${PREV_BRAIN_PROFILE:-full}}"
@@ -249,7 +249,12 @@ SC_ON=0; [ "$SELFC" != "no" ] && SC_ON=1; [ "$SELFC" = "no" ] && [ "${PREV_BRAIN
 # setup.sh again") reset BRAIN_DIR to the default and dropped the lines added by hand. A second assignment of an
 # owned variable further down is dropped: its value is already in the first one.
 ENVF="$CLAUDE_DIR/brain-kit.env"
-q(){ printf '%s' "$1" | sed 's/[\\"$`]/\\&/g'; }   # each value lands inside double quotes in a file every hook sources
+# Each value lands inside "${NAME:-...}" in a file every hook sources: backslash, double quote, dollar and backtick are
+# escaped; a single quote becomes $(printf '\047') (issue #25, 1.9.2) - bash pairs single quotes inside that word, so a
+# path like /Users/me/John's Vault left the file unreadable past that line and every setting below it empty, and no
+# other spelling of the quote reads the same under bash 3.2, bash 5 and dash (measured; the two escapes tried first
+# either broke the parse or kept a backslash in the path).
+q(){ printf '%s' "$1" | sed "s/[\\\\\"\$\`]/\\\\&/g; s/'/\$(printf '\\\\047')/g"; }
 NEWL=$(printf '%s="${%s:-%s}"\n' \
   BRAIN_ROOT BRAIN_ROOT "$(q "$BRAIN_ROOT")" \
   BRAIN_DIR BRAIN_DIR "$(q "$VAULT")" \
@@ -261,7 +266,7 @@ NEWL=$(printf '%s="${%s:-%s}"\n' \
   BRAIN_PROFILE BRAIN_PROFILE "$PROFILE")
 SRC=/dev/null
 [ -f "$ENVF" ] && { cp -p "$ENVF" "$ENVF.bak.$(date +%s)"; SRC="$ENVF"; }
-{ [ "$SRC" = /dev/null ] && echo "# written by brain-kit setup.sh - every hook sources this. An exported variable wins over the NAME=\"\${NAME:-...}\" lines setup.sh writes, not over a plain NAME=value line you add (issue #24); lines you add are kept on re-runs."
+{ [ "$SRC" = /dev/null ] && echo "# written by brain-kit setup.sh - every hook sources this. A variable exported before a hook or script starts wins over every line of this file, whatever its form (1.9.2, issue #24); lines you add are kept on re-runs."
   awk 'NR == FNR { n = $0; sub(/=.*/, "", n); line[n] = $0; order[++k] = n; next }
     { s = $0; sub(/^[ \t]*/, "", s); sub(/^export[ \t]+/, "", s); n = s
       if (sub(/=.*/, "", n) && (n in line)) { if (!(n in done)) { print line[n]; done[n] = 1 }; next }
@@ -277,7 +282,7 @@ W=("UserPromptSubmit::::session-instance-bind.sh"   # first: every later hook re
    "UserPromptSubmit::::time-inject.sh" "UserPromptSubmit::::due-inject.sh"
    "UserPromptSubmit::::context-inject.sh" "UserPromptSubmit::::salience-inject.sh"
    "PreToolUse::Write|Edit::decision-recall.sh"     # issue #11: recall when a decision record is written
-   "PreToolUse::Write|Edit::vault-write-guard.sh"   # issue #14: private mode's write side, silent without its flag file
+   "PreToolUse::Write|Edit|MultiEdit|NotebookEdit::vault-write-guard.sh"   # issue #14: private mode's write side, silent without its flag file; #16 (1.9.2): the four file tools
    "PostToolUse::Write|Edit::salience-postwrite.sh"
    "PostToolUse::Write|Edit::brain-embed-after-write.sh"
    "PostToolUse::Read|Bash::recall-usage-count.sh"  # ranking input: notes the model opened (Read, or cat/sed/head/tail in Bash since 1.9.1), not ones it was shown
@@ -288,7 +293,8 @@ W=("UserPromptSubmit::::session-instance-bind.sh"   # first: every later hook re
 [ "$PROFILE" = "full" ] && W+=("PostToolUse::Write|Edit::postwrite-check.sh"
                                "PostToolUse::Bash|Write|Edit|MultiEdit::observe-mutations.sh"
                                "Stop::::identical-answer-stop.sh"
-                               "Stop::::unsearched-absence-stop.sh")   # "no record of X" without a search for X
+                               "Stop::::unsearched-absence-stop.sh"    # "no record of X" without a search for X
+                               "Stop::::delivery-gate-stop.sh")        # 1.9.2: an answer that ends on "not tested" or "let me know if"
 "$PYBIN" - "$SETTINGS" "$HOOKS" "${W[@]}" <<'PY' || die "settings merge failed (restore the .bak)"
 import json, sys, pathlib
 p = pathlib.Path(sys.argv[1]); hd = sys.argv[2]

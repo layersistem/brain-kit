@@ -1,0 +1,19 @@
+# brain-kit: open-end phrases for hooks/delivery-gate-stop.sh (English, the built-in default).
+# One extended regex per line, matched case-insensitively against the turn's final answer (fenced code and
+# double-quoted text removed first); lines are joined with "|". Blank lines and "#" comments are skipped. Copy this
+# file to <project>/.claude/delivery-patterns (or point BRAIN_DELIVERY_RX_FILE at a copy) and edit it to your own
+# phrasing; the file REPLACES the built-in list, it does not extend it.
+#
+# (A) a check the answer admits it did not do
+(not|never|haven't|have not|hasn't|has not|didn't|did not|wasn't|was not|weren't|were not|isn't|is not|aren't|are not|couldn't|could not) (yet )?(been )?(tested|verified|checked|measured|confirmed|validated|run|executed|tried|benchmarked)
+(untested|unverified|unchecked|unmeasured|unconfirmed|unvalidated)
+without (testing|verifying|checking|measuring|running|confirming) (it|this|that|them)
+(i|we) (did not|didn't|have not|haven't|could not|couldn't) (test|verify|check|measure|confirm|run|validate|try) (it|this|that|them|the)
+# (B) an option or a question left for the human instead of a finished delivery
+let me know (if|whether|when)
+(if|whenever|once) you('d| would)? (like|want|prefer|need)
+(would|do) you (like|want) me to
+want me to
+(shall|should|could|can) i (also |then |now |go ahead and )?[a-z]+( [a-z]+){0,6}\?
+(i|we) (can|could) (also|then|additionally) [a-z]+( [a-z]+){0,8} if
+(happy|glad) to [a-z]+( [a-z]+){0,6} if

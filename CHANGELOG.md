@@ -5,6 +5,100 @@ release is a git tag (`v1.0.0`) - the tag is what the update check reads, and `V
 install is what it compares against. Every tag also has a GitHub Release that carries the same section as
 this file.
 
+## [1.9.2] - 2026-12-06
+
+Two things the author's install has run for a week and four open bugs, in one release (issues #37, #16, #24, #25,
+#26). The due block repeats only its new lines; a new Stop gate sends back an answer that ends on "not tested" or
+"let me know if"; the consolidation script reads both spellings of the superseded field and retries a report that
+failed its gate; a plain line in `brain-kit.env` no longer overrides a variable you exported; a vault path with an
+apostrophe installs; the verdict ledger survives a non-UTF-8 byte in the path; private mode sees MultiEdit and
+NotebookEdit. One new hook to wire and one matcher to move: `UPGRADE.md`, "Coming from 1.9.1".
+
+### Added
+- `hooks/delivery-gate-stop.sh` (#37; `full` profile): a Stop hook that blocks, once per turn, an answer whose final
+  text ends on a check it says it did not do ("not tested", "unverified", "I did not measure") or on an option handed
+  back to the human ("let me know if", "want me to", "shall I also ...?"). The reason carries the phrase and three
+  rules: do the thing now if it is inside the task, record it if it is outside, never offer it; and add at most two
+  lines, the answer on screen is not rewritten or repeated. Fenced code and double-quoted text are not scanned, the
+  second pass of the same Stop goes through, a subagent's transcript is not read, "do you approve?" is not an open
+  end on purpose. English phrases built in (`patterns/delivery-open-ends.en.txt`); `<project>/.claude/delivery-patterns`
+  or `BRAIN_DELIVERY_RX_FILE` replaces them (a Turkish set ships as `patterns/delivery-open-ends.tr.txt`);
+  `BRAIN_DELIVERY_GATE=0` turns it off; `HOOK_DRY_RUN` reports instead of blocking; one line per decision in
+  `brain-kit-state/delivery-gate.log`. On the author's install the same gate ran for five days before this release:
+  140 turn endings, 10 blocks, 5 of them real (two option sentences withdrawn, three measurements done in the same
+  turn), the other 5 on turns with no tool call where the sentence reported a state; the six rewrites cost 1.73 million
+  cached input tokens and 1,282 output tokens in all; 0.47-0.55 s per Stop.
+- `hooks/_env.sh` (#24): one loader, sourced by every hook in place of `set -a; . brain-kit.env; set +a`. It remembers
+  the `BRAIN_*` variables exported when the hook starts, sources the file as before and puts those values back, so
+  the README's rule - an exported value wins - now holds for every line form, the `NAME="${NAME:-value}"` lines
+  `setup.sh` writes and a plain `NAME=value` or `export NAME=value` line you add. Until 1.9.1 a plain line replaced
+  the exported value in the hooks while the three scripts kept it; on a fork a stale plain `BRAIN_DIR` line sent every
+  hook to a directory that no longer existed, silently. A file the shell cannot read to the end now gets one line on
+  the hook's stderr naming it. No process is started for the save and the restore.
+- `BRAIN_DUE_DIFF` (#37, on by default): once the due block has been shown in a stretch of a session,
+  `hooks/due-inject.sh` prints only the lines not shown before when the block changes, under a header saying the
+  whole block was shown earlier; a change that only removes lines prints nothing; after a compaction the whole block
+  comes back once, as in 1.9.0. The lines shown so far are in `brain-kit-state/quiet_<session>_DUETXT_<instance>`,
+  next to the quiet mark and cleared and swept with it. Measured on the author's install over five days, 132 changes
+  of the block: 119 printed nothing and the rest 3,076 characters in all, where printing the whole block at every
+  change would have been 579,577; the hook's run time did not move (1.20-1.25 s with, 1.21-1.29 s without). `0`
+  prints the whole block at every change, as 1.9.0 did.
+
+### Fixed
+- `setup.sh` (#25): a vault or root path holding an apostrophe (`/Users/me/John's Vault`) was written into
+  `brain-kit.env` as `NAME="${NAME:-/Users/me/John's Vault}"`, which bash cannot read past (it pairs single quotes
+  inside that word), so every setting below the line was empty and the hooks fell back to the default vault with one
+  "unexpected EOF" line on stderr. `q()` now writes the quote as `$(printf '\047')`, the one spelling that reads back
+  as an apostrophe under bash 3.2, bash 5 and dash alike (`'\''` broke the parse in bash, `\'` kept the backslash);
+  backslash, double quote, dollar and backtick are escaped as before, and an exported value still wins over the line.
+- `scripts/brain_consolidate.py` (#37): `superseded-by:` and `superseded_by:` are one field (`_fm` maps the hyphen
+  form to the underscore key; on the author's vault 260 notes carried one spelling and 31 the other), and a note that
+  is already superseded under either spelling, or by `status: superseded`, is no longer offered as a supersede
+  candidate - the `neighbors()` docstring promised that and the code did not check. With `--llm`, a report that fails
+  the gate is tried once more with the gate's findings appended to the prompt, and the attempt with fewer failures is
+  written; until now the failed report was written as it came, and on the author's install one waited six days behind
+  its flag over a single ghost link. The retry is one `verify-fail-retry` line in the run log.
+- `scripts/brain_verdict.py` (#26): `report` and `moment` exited 1 with a traceback when the vault path held a byte
+  that is not valid UTF-8 and the locale was a UTF-8 one (Python carries the byte as a surrogate and stdout refused to
+  encode it); inside the hook the `VERDICT:` line then appeared without its instruction. stdout and stderr are now
+  reconfigured with `surrogateescape` at start, so the byte goes out as it came in, the way `brain_env.load()` reads it.
+- `hooks/vault-write-guard.sh`, `setup.sh` (#16): private mode's write side is wired on
+  `Write|Edit|MultiEdit|NotebookEdit` and reads `notebook_path` as well as `file_path`; until 1.9.1 a MultiEdit or
+  NotebookEdit into the vault went through unseen while the flag file said writes were off. A re-run of `setup.sh`
+  moves an entry wired under `Write|Edit` to the new matcher (the 1.9.1 wiring step).
+
+### Measured
+- Linux (Ubuntu 24.04, bash 5.2.21, Python 3.12.3, jq 1.7), 41 checks of the items above against the 1.9.1 tree in a
+  throwaway home (`sinama192.sh`): 41 of 41. Among them: the due block prints its three lines once, nothing while
+  unchanged, one line under the lines-only header when one item is added, nothing when one is removed, and the whole
+  block again with `BRAIN_DUE_DIFF=0` or after the quiet marks are cleared, where 1.9.1 printed all three lines for
+  the one-line change; the gate blocks "was not tested ... let me know if" with the phrase in the reason and passes a
+  finished answer, the phrase inside fenced code, the phrase inside double quotes, the second pass of the Stop and
+  `BRAIN_DELIVERY_GATE=0`, reports under `HOOK_DRY_RUN`, takes the project's own pattern file in place of the built-in
+  list, reads the transcript's last text when the client sends no `last_assistant_message`, and logs every decision;
+  `_fm` gives `superseded_by` for the hyphen spelling where 1.9.1 kept the hyphen key, the superseded neighbour is
+  left out where 1.9.1 offered it, and a fake CLI that fails the gate once is called twice and the clean report written
+  where 1.9.1 called it once and kept the failed one; the apostrophe path reads back unchanged under bash and sh with
+  an exported value still winning, where 1.9.1's line stopped at "unexpected EOF"; the loader gives the exported value
+  over a plain line under bash and sh, a real hook guards the exported vault instead of the stale line's folder, and
+  an unreadable file is named on stderr; `report` exits 0 on the non-UTF-8 path where 1.9.1 exited 1; a NotebookEdit
+  and a MultiEdit into the vault are denied and a write outside it is not touched; `bash -n` and `py_compile` pass on
+  every file.
+- Mac (macOS 27.2.1, Apple silicon, bash 3.2.57, Apple Python 3.9.6, jq 1.7.1, 6 December 2026), the same 41 checks in a
+  throwaway directory, both trees unpacked from archives, nothing installed: 41 of 41. The first run of the checks on
+  both systems read 37 of 41: the gate's reason came out without the phrase (a `'` inside a jq string ends the
+  string; brackets now), and the project pattern file was never read because a tab-separated `read` of the hook input
+  dropped the empty `transcript_path` field and put the cwd in its place (one `@sh` assignment now). Both are in the
+  hook that shipped.
+- Linux acceptance run (Ubuntu 24.04 container: README prerequisites, clean install, re-install, upgrade from 1.9.1,
+  bash 3.2 syntax, secret scan, recall on a vault of 2,003 notes): 23 of 23. Clean install in 3 s with 21 hook entries;
+  a re-install keeps the user's own lines and entries; the upgrade from a 1.9.1 install ends with 22 entries (the
+  user's own kept), no entry missing, no matcher left on the older value, no duplicate, and the user's three env values
+  as they were; recall median 217 ms over 2,003 notes, the positive check finds a note written a moment earlier in
+  205 ms; the largest hook output stays under the 9,000-character ceiling and every hook exits 0.
+- Not measured on Windows: no machine is available. The changes are shell and Python that the Mac run exercised
+  under bash 3.2; the Windows layer (`_platform.sh`) is untouched.
+
 ## [1.9.1] - 2026-12-01
 
 Four ranking fixes that have run on the author's install since September (issues #30, #33, #34, #35): the index no

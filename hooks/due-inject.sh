@@ -24,10 +24,10 @@
 # compaction. The header then says what the block is, and an @expect line is tagged without the standing instruction.
 # Measured on the author's install before the change: an overdue expectation came back on every prompt of the day.
 # Without a session id in the hook input nothing is remembered and the block is printed every time. With
-# BRAIN_QUIET=0 the output is 1.8.0's.
+# BRAIN_QUIET=0 the output is 1.8.0's. 1.9.2: a changed block prints only its new lines (see the quiet branch below).
 ENV_FILE="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/brain-kit.env"
 SESSION_ROOT="${CLAUDE_PROJECT_DIR:-$PWD}"
-[ -f "$ENV_FILE" ] && { set -a; . "$ENV_FILE"; set +a; }
+. "$(dirname "$0")/_env.sh" 2>/dev/null   # brain-kit.env, an exported value wins over every line form (1.9.2, #24)
 . "$(dirname "$0")/_platform.sh" 2>/dev/null   # Windows: python3, jq, path forms; does nothing elsewhere
 BRAIN_ROOT="${BRAIN_ROOT:-$HOME/brain}"
 VAULT="${BRAIN_DIR:-$BRAIN_ROOT/vault}"
@@ -113,7 +113,25 @@ except Exception: print("")' 2>/dev/null)
   if [ -n "$SID" ]; then
     SUM=$(printf '%s|%s' "$TODAY" "$OUT" | cksum); QF="$ST/quiet_${SID}_DUE_$I"
     [ "$(cat "$QF" 2>/dev/null)" = "$SUM" ] && exit 0
+    # Lines only (1.9.2; BRAIN_DUE_DIFF, on unless 0): once the block has been shown in this stretch of the session, a
+    # change prints only the lines not shown before - a new item, an item whose day count moved - under a header that
+    # says the whole block was shown earlier; a change that only removed lines prints nothing. The lines shown so far
+    # are in <config>/brain-kit-state/quiet_<session>_DUETXT_<instance>, cleared with the other quiet marks after a
+    # compaction, so the next stretch starts with the whole block again. Measured on the author's install over five
+    # days (132 changes of the block): 119 printed nothing, the rest 3,076 characters in all where printing the whole
+    # block each time would have been 579,577. With BRAIN_DUE_DIFF=0 a change prints the whole block, as in 1.9.0.
+    DIFF=0; [ "${BRAIN_DUE_DIFF:-1}" != "0" ] && DIFF=1
+    TXT="$ST/quiet_${SID}_DUETXT_$I"
+    if [ "$DIFF" = 1 ] && [ -f "$QF" ] && [ -f "$TXT" ]; then
+      NEWL=$(printf '%s\n' "$OUT" | grep -vxF -f "$TXT")
+      printf '%s' "$SUM" > "$QF" 2>/dev/null; printf '%s\n' "$OUT" > "$TXT" 2>/dev/null
+      [ -n "$NEWL" ] || exit 0
+      echo "DUE ($I; new or changed lines only - the whole block was shown earlier in this stretch of the session):"
+      printf '%s\n' "$NEWL"
+      exit 0
+    fi
     printf '%s' "$SUM" > "$QF" 2>/dev/null
+    [ "$DIFF" = 1 ] && printf '%s\n' "$OUT" > "$TXT" 2>/dev/null
   fi
   echo "DUE ($I; shown again only when it changes):"
   printf '%s\n' "$OUT"

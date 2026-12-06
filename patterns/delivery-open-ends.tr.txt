@@ -1,0 +1,18 @@
+# brain-kit: delivery-gate-stop.sh için açık uç kalıpları (Türkçe). Her satır bir genişletilmiş düzenli ifade, büyük-küçük
+# harf ayrımı yok; satırlar "|" ile birleştirilir. Boş satır ve "#" yorum atlanır. <project>/.claude/delivery-patterns
+# dosyasına kopyalayın (ya da BRAIN_DELIVERY_RX_FILE ile gösterin); dosya yerleşik İngilizce listenin YERİNE geçer.
+# Türkçe harfler için sınıflar düz yazılmıştır (grep -E, locale'e bağlı kalmadan).
+#
+# (A) yapılmamış ölçüm bırakma
+s[ıi]na(n)?ma(d[ıi]m?|m[ıi][şs])
+bak([ıi]l)?ma(d[ıi]m?|m[ıi][şs])
+[öo]l[çc]([üu]l)?me(dim?|di|mi[şs])
+dene(n)?me(dim?|di|mi[şs])
+kontrol (etmedim|edilmedi|edilmemi[şs])
+do[ğg]rula(n)?ma(d[ıi]m?|m[ıi][şs])
+say([ıi]l)?ma(d[ıi]m?|m[ıi][şs])
+# (B) seçenek ya da soru kuyruğu
+[iİ]stersen(iz)?
+[iİ]ster misin(iz)?
+dilersen(iz)?
+[a-zçğıöşü]+(ay[ıi]m|eyim|al[ıi]m|elim) m[ıi]

@@ -8,7 +8,7 @@
 # the model has no clock inside; a "figure out the time" instruction produces a guess.
 CFG="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 ENV_FILE="$CFG/brain-kit.env"   # 1.2.3: same settings source as every other hook (TZ set there applies to the clock)
-[ -f "$ENV_FILE" ] && { set -a; . "$ENV_FILE"; set +a; }
+. "$(dirname "$0")/_env.sh" 2>/dev/null   # brain-kit.env, an exported value wins over every line form (1.9.2, #24)
 . "$(dirname "$0")/_platform.sh" 2>/dev/null   # Windows: python3, jq, path forms; does nothing elsewhere
 INPUT=$(cat)
 SID=$(printf '%s' "$INPUT" | python3 -c 'import sys,json

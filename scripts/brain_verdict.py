@@ -25,6 +25,15 @@ Env: BRAIN_ROOT . BRAIN_DIR . BRAIN_VERDICT_LEDGER (default <vault>/knowledge/ve
      value wins; issue #22); `moment` does not read it, because salience-inject.sh has sourced the file already. Imported (brain_bm25 does, for the boost), it leaves its caller's environment alone."""
 import os, sys, re, json, datetime
 
+# A vault path holding a byte that is not valid UTF-8 (a folder named on an old Latin-1 disk) reaches Python as a
+# surrogate; printing it under a UTF-8 locale raised UnicodeEncodeError and `report` and `moment` exited 1 with
+# nothing but the traceback (issue #26, 1.9.2). The byte now goes out as it came in, as brain_env.load() reads it.
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(errors="surrogateescape")
+    except Exception:
+        pass
+
 if __name__ == "__main__" and sys.argv[1:2] != ["moment"]:   # `moment` is the hook's call, and the hook has sourced the file
     import brain_env
     brain_env.load()

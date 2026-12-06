@@ -28,7 +28,7 @@ SESSION_ROOT="${CLAUDE_PROJECT_DIR:-$PWD}"
 # 1.2.0: the file is read with `set -a`, so every setting in it reaches the Python side. Before, the file only set
 # shell variables and BRAIN_INDEX=sqlite never got past this hook: brain_bm25 re-scanned the whole vault on every
 # prompt (measured on a 2000-note vault: 5.8-6.8 s per prompt, against 0.24 s with the variable exported).
-[ -f "$ENV_FILE" ] && { set -a; . "$ENV_FILE"; set +a; }
+. "$(dirname "$0")/_env.sh" 2>/dev/null   # brain-kit.env, an exported value wins over every line form (1.9.2, #24)
 . "$(dirname "$0")/_platform.sh" 2>/dev/null   # Windows: python3, jq, path forms; does nothing elsewhere
 BRAIN_ROOT="${BRAIN_ROOT:-$HOME/brain}"
 export BRAIN_ROOT BRAIN_DIR

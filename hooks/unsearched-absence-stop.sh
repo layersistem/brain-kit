@@ -37,7 +37,7 @@
 # 730 ms), the turn segment is kept in a temp file rather than a multi-MB shell variable, and the instance
 # name is resolved only when a log line is written.
 ENV_FILE="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/brain-kit.env"
-[ -f "$ENV_FILE" ] && { set -a; . "$ENV_FILE"; set +a; }
+. "$(dirname "$0")/_env.sh" 2>/dev/null   # brain-kit.env, an exported value wins over every line form (1.9.2, #24)
 . "$(dirname "$0")/_platform.sh" 2>/dev/null   # Windows: python3, jq, path forms; does nothing elsewhere
 [ "${BRAIN_ABSENCE_GATE:-1}" = "0" ] && exit 0
 INPUT=$(cat)

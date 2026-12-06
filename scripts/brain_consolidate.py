@@ -4,7 +4,10 @@
 Collects the decision records written in a window, finds each one's older BM25 neighbours
 (supersede candidates) and writes a prompt to <vault>/_drafts/consolidation_<until>_prompt.md.
 Default mode is PROMPT-ONLY: hand that file to an in-session agent, or pass --llm to run a
-headless CLI. Either way the output is a PROPOSAL - a human decides what gets applied.
+headless CLI. Either way the output is a PROPOSAL - a human decides what gets applied. With --llm a
+report that fails the gate is tried once more with the gate's findings appended (1.9.2); the better
+of the two is written. A note already marked superseded (`superseded_by:` or `superseded-by:`, or
+`status: superseded`) is not offered as a supersede candidate.
 
 Usage: brain_consolidate.py [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--llm]
        brain_consolidate.py --verify <report.md>
@@ -33,7 +36,10 @@ def _fm(text):
         if e != -1:
             end = e + 4
             for m in re.finditer(r"(?m)^(\w[\w-]*):[ \t]*(.+)$", text[3:e]):
-                d[m.group(1).lower()] = m.group(2).strip().strip('"')
+                k = m.group(1).lower()
+                if k == "superseded-by":          # one field under two spellings (1.9.2): the prompt asks for
+                    k = "superseded_by"           # `superseded_by:`, brain_bm25 reads either; on the author's vault
+                d[k] = m.group(2).strip().strip('"')   # 260 notes carried the hyphen and 31 the underscore
     return d, end
 
 def _date_of(p, meta):
@@ -71,6 +77,8 @@ def neighbors(it, since, notes):
             m2, _ = _fm(src.read_text(errors="ignore")); d2 = _date_of(src, m2)
             if d2 and d2 >= since:
                 continue                     # inside the window or newer -> not a candidate
+            if m2.get("superseded_by") or (m2.get("status") or "").lower() == "superseded":
+                continue                     # already superseded (either spelling, 1.9.2) -> nothing left to propose
             out.append((r["note"], r["score"], r["heading"]))
             if len(out) >= NEIGH_K:
                 break
@@ -153,6 +161,18 @@ def main():
         print(f"prompt: {pp} ({len(items)} DR, {len(prompt)} chars)")
         if a.llm:
             rep = headless(prompt); ok, fails = verify(rep)
+            if not ok:
+                # One retry with the gate's findings (1.9.2): a report that failed the gate was written as it came and
+                # waited for a human to notice; on the author's install one sat six days behind a single ghost link.
+                # The second attempt gets the prompt plus the list; if it also fails, the one with fewer failures is kept.
+                log_event("verify-fail-retry", fails=fails)
+                rep2 = headless(prompt + "\n\n=== THE PREVIOUS ATTEMPT FAILED THE GATE ===\n" + "; ".join(fails)
+                                + "\nWrite the same report again with these fixed: a ghost link is a [[link]] to a name that is "
+                                  "not in the VALID NOTES list - write such a name as plain text in backticks, not as a link. "
+                                  "Every section must be present and non-empty.")
+                ok2, fails2 = verify(rep2)
+                if ok2 or len(fails2) < len(fails):
+                    rep, ok, fails = rep2, ok2, fails2
             out = DRAFTS / f"consolidation_{until}.md"; out.write_text(rep)
             log_event("done" if ok else "verify-fail", out=out.name, fails=fails)
             print(out, "OK" if ok else fails)
