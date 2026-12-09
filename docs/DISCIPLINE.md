@@ -147,7 +147,7 @@ pays for its whole context on every empty look.
 
 ## 9. Measuring a session from its own transcript
 
-Two lessons that cost us a wrong answer each, both about the JSONL transcript the agent writes as it
+Three lessons that cost us a wrong answer each, all about the JSONL transcript the agent writes as it
 goes. `scripts/usage_report.py` implements them; if you write your own accounting, start here.
 
 **One response is many lines, and they all carry the same bill.** An assistant response lands in the
@@ -158,6 +158,14 @@ which is the difference between "this agent is fine" and "this agent is the most
 run". Count distinct `message.id` values and take each one's `usage` once. Context per call is
 `input + cache_read + cache_creation`; once a session is warm the cache read is most of it, so
 leaving it out makes a long session look free.
+
+**Code Mode writes tool calls as assistant records that are not API calls.** With
+`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1` every tool call made from the model's REPL lands as its own
+assistant line: `model` is `<synthetic>`, `usage` is all zeros, there is no `requestId`, and the
+`message.id` is new. Counting distinct ids then counts those too: one 23-hour session reported 8,202
+calls for 1,531 real responses, and context per call fell to a fifth of its value. Key on `requestId`
+where the record has one, and skip a record whose model is `<synthetic>` or whose usage sums to zero
+(9 Dec 2026, issue #41).
 
 **A message typed while the model is working does not arrive as its own turn.** It is absorbed into
 the turn already in flight - in Claude Code's transcript as a `queue-operation` / `remove` record

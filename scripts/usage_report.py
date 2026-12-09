@@ -7,11 +7,17 @@ Usage: usage_report.py [START_UTC] [END_UTC]     ISO, e.g. 2026-09-19T21:00:00Z
 Source: <agent-config-dir>/projects/*/*.jsonl - the transcript Claude Code writes as it goes. Every
 assistant message carries a `usage` block; this sums it.
 
-Two things make a naive sum wrong, both measured the hard way (docs/DISCIPLINE.md 9):
+Three things make a naive sum wrong, all measured the hard way (docs/DISCIPLINE.md 9):
 
 * One API response lands in the transcript as one line *per content block*, and every one of those
   lines repeats the same `message.id` and the same `usage`. Counting lines inflates the bill - 1.85x
-  to 2.6x on our own transcripts. Here a call is a distinct `message.id` (falling back to `uuid`).
+  to 2.6x on our own transcripts. Here a call is a distinct request: `requestId` when the record has
+  one, else `message.id`, else `uuid`.
+* Code Mode (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1`) writes every tool call made from its REPL as an
+  assistant record of its own: `model` is `<synthetic>`, the `usage` fields are all zero, there is no
+  `requestId` and the `message.id` is fresh. Counted by id, those records made one 23-hour session
+  report 8,202 calls for 1,531 real ones (context per call 47k instead of 252k). A record with a
+  `<synthetic>` model or an all-zero `usage` is not an API call and is skipped.
 * Context per call is input + cache_read + cache_creation. Cache reads are most of it once a session
   is warm, so leaving them out makes a long session look free.
 
@@ -35,6 +41,7 @@ MACHINE = re.compile(
     r"|\[SYSTEM NOTIFICATION|Stop hook|Caveat: |This session is being continued"
     r"|Base directory for this skill)"
 )
+USAGE_FIELDS = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens")
 
 
 def parse_when(arg, fallback):
@@ -81,7 +88,9 @@ def collect(start, end):
                 usage = msg.get("usage")
                 if rec.get("type") != "assistant" or not usage:
                     continue
-                key = msg.get("id") or rec.get("uuid")   # one response, many lines, one id
+                if msg.get("model") == "<synthetic>" or not any(usage.get(f) for f in USAGE_FIELDS):
+                    continue                               # Code Mode's REPL-side tool call, not an API call
+                key = rec.get("requestId") or msg.get("id") or rec.get("uuid")   # one response, many lines, one id
                 if key in seen:
                     continue
                 seen.add(key)

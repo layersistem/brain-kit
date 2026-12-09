@@ -5,6 +5,15 @@ release is a git tag (`v1.0.0`) - the tag is what the update check reads, and `V
 install is what it compares against. Every tag also has a GitHub Release that carries the same section as
 this file.
 
+## [Unreleased]
+
+### Fixed
+- `scripts/usage_report.py` (#41): a Code Mode session's REPL-side tool calls, written to the transcript as assistant
+  records with `model: "<synthetic>"`, zero usage and no `requestId`, were counted as API calls: one 23-hour session
+  reported 8,202 calls for 1,531 real ones and a context per call of 47k instead of 252k; token totals were right.
+  A call is now keyed on `requestId` (then `message.id`, then `uuid`), and a record with a `<synthetic>` model or an
+  all-zero usage is skipped. `README.md` and `docs/DISCIPLINE.md` 9 name the third trap.
+
 ## [1.9.2] - 2026-12-06
 
 Two things the author's install has run for a week and four open bugs, in one release (issues #37, #16, #24, #25,
