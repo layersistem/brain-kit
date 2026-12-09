@@ -275,11 +275,13 @@ alone was costing ~1,200 tokens on every prompt - the larger lever, invisible un
 
 What the sessions actually spent is a second question, and `scripts/usage_report.py` answers it from
 the transcripts the agent already writes: calls, context per call and token totals per project, for
-today or any window you pass. Two traps it avoids, both of which inflated our own first numbers by
-1.85x to 2.6x: one API response lands in the transcript as one line *per content block*, all of them
-repeating the same `message.id` and the same `usage` (so it counts distinct ids, not lines), and
-context per call is input + cache_read + cache_creation, not input alone. Use it to rank projects
-against each other; it is not a billing statement.
+today or any window you pass. Three traps it avoids: one API response lands in the transcript as one
+line *per content block*, all of them repeating the same `message.id` and the same `usage` (so it
+counts distinct requests, not lines); context per call is input + cache_read + cache_creation, not
+input alone; and Code Mode's REPL-side tool calls, written as assistant records with a `<synthetic>`
+model and zero usage, are not calls (they made one session report 8,202 calls for 1,531 real ones).
+The first two inflated our own first numbers by 1.85x to 2.6x. Use it to rank projects against each
+other; it is not a billing statement.
 
 ## Prostheses: what each part stands in for
 
