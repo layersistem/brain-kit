@@ -5,6 +5,32 @@ release is a git tag (`v1.0.0`) - the tag is what the update check reads, and `V
 install is what it compares against. Every tag also has a GitHub Release that carries the same section as
 this file.
 
+## [1.9.4] - 2026-12-12
+
+One documentation release (issue #46): the consolidation skill's task text, the lines a model hands to its subagent, is
+written in the positive form, what the output is, in place of a list of prohibitions. No code changes. `scripts/update.sh`
+refreshes the skill on an install where `setup.sh` put it and nobody edited it by hand.
+
+### Changed
+- `skills/brain-consolidate/SKILL.md`: step 2 gives a four-part task text (goal, why, output, done-when with the
+  subagent's own check) in the positive form: "exactly one file, written with the Write tool, with these five sections;
+  every statement comes from the prompt file, every note name from its valid-notes list, a credential-looking value is
+  written as `<redacted>`". The description and the limits follow the same form ("the report draws only on the prompt
+  file" where 1.9.3 said "the agent adds no information that is not in the decision records"). A new section, "Why the
+  positive form", carries the measurement: on 5 December 2026 the author's task said "Write only; Edit is not allowed",
+  and the subagent used Edit twice on its own report file to fix a mistake of its own, then rewrote the file with Write.
+  The vault was untouched; the rule was still crossed twice within one run, by the reflex of correcting one's own output.
+  A prohibition names one thing to avoid and leaves every other path open; a statement of the output leaves one path.
+- `docs/DISCIPLINE.md` 6: one sentence pointing at that task text, and "report them as noise" in place of "treat them as
+  noise, not as a note to create".
+
+### Measured
+- The 5 December incident above is the measurement behind the change. No code moved: `bash -n` on every shell file and
+  `py_compile` on every script pass as in 1.9.3, and the container acceptance run (clean install, re-install, upgrade from
+  1.9.3, bash 3.2 syntax, secret scan, recall on 2,003 notes) was repeated on this tree: 23 of 23 in 76 s; clean install
+  4 s, upgrade from a 1.9.3 install rc 0 with the user's settings and env kept, recall median 237 ms. Not run on a Mac or
+  on Windows: the change is one markdown file.
+
 ## [1.9.3] - 2026-12-12
 
 What the author's install has run and measured since 1.9.2, in one release (issue #44; closes #39, #40, #41, #43). The

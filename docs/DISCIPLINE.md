@@ -101,12 +101,15 @@ into durable knowledge, which old notes are now superseded, which notes contradi
 which records deserve a weight tag, and which lessons should become (part of) a skill.
 
 The agent proposes. A human approves. Nothing is applied automatically - a memory system that
-edits its own memory unattended stops being trustworthy the first time it is wrong.
+edits its own memory unattended stops being trustworthy the first time it is wrong. The task
+handed to the subagent that writes the report is written in the positive form, saying what the
+output is (one file, five sections, written with Write) rather than what to avoid; the skill
+`brain-consolidate` carries the text and the measurement behind it (1.9.4).
 
 The pass also reads the observation stream (`_drafts/observations_<instance>_<day>.md`, written by
 `observe-mutations.sh` on every write, edit and state-changing shell command). A mutation no decision
 record explains comes back as `[NO-DR]`: work that happened but was never written down. Hook self-test
-lines will show up there too; treat them as noise, not as a note to create.
+lines will show up there too; report them as noise.
 
 Two runs on the same day overwrite `consolidation_<until>.md`. Archive the earlier report with a
 time or status suffix before re-running; the latest run is the one that counts. Archived reports for the same window are fed back into the next

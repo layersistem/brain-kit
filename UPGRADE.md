@@ -60,6 +60,15 @@ stays, and the previous file is kept as `brain-kit.env.bak.<epoch>`. From 1.2.3 
 those lines (`BRAIN_PROFILE`): a `--minimal` install stays minimal on a re-run without the flag, and
 `--full` switches it back. A re-run never removes a hook entry that is already wired.
 
+### Coming from 1.9.3
+
+One file changed, the consolidation skill. `scripts/update.sh` refreshes `<agent-config-dir>/skills/brain-consolidate`
+when `setup.sh` installed it and you did not edit it; an edited copy is backed up under `$BRAIN_ROOT/backups/<stamp>/`
+and left as it is - in that case read the new step 2 and carry the task text into your copy by hand. Nothing to wire, no
+setting changes. Tell the user what changed: the task handed to the consolidation subagent now says what the output is
+(one file, five sections, written with Write) in place of what to avoid; the reason is in the skill, "Why the positive
+form".
+
 ### Coming from 1.9.2
 
 The updater brings the code and nothing new needs wiring: the focus hook, the delivery gate, the pattern files, the
