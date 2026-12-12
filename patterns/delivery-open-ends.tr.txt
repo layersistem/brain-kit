@@ -3,15 +3,9 @@
 # dosyasına kopyalayın (ya da BRAIN_DELIVERY_RX_FILE ile gösterin); dosya yerleşik İngilizce listenin YERİNE geçer.
 # Türkçe harfler için sınıflar düz yazılmıştır (grep -E, locale'e bağlı kalmadan).
 #
-# (A) yapılmamış ölçüm bırakma
-s[ıi]na(n)?ma(d[ıi]m?|m[ıi][şs])
-bak([ıi]l)?ma(d[ıi]m?|m[ıi][şs])
-[öo]l[çc]([üu]l)?me(dim?|di|mi[şs])
-dene(n)?me(dim?|di|mi[şs])
-kontrol (etmedim|edilmedi|edilmemi[şs])
-do[ğg]rula(n)?ma(d[ıi]m?|m[ıi][şs])
-say([ıi]l)?ma(d[ıi]m?|m[ıi][şs])
-# (B) seçenek ya da soru kuyruğu
+# 1.9.3'ten beri tek sınıf: insana bırakılan seçenek ya da soru kuyruğu. 1.9.2 listesi "yapılmamış ölçüm" sınıfını da
+# (sınanmadı, ölçülmedi, denenmedi) tutuyordu; yazarın kurulumunda 1-8 Ara 2026 arasında o sınıf 15 kez durdurdu ve
+# hepsi iş dışı bir kalemin raporuydu (ne ölçülmedi, neden), açık uç değildi; seçenek sınıfı 5 kez durdurdu, hepsi gerçek.
 [iİ]stersen(iz)?
 [iİ]ster misin(iz)?
 dilersen(iz)?

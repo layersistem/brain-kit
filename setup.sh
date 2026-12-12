@@ -2,6 +2,7 @@
 # brain-kit installer - persistent memory + consolidation for Claude Code and other agent CLIs.
 # Usage: ./setup.sh [--minimal|--full] [--no-embed] [--project=DIR] [--context-window=<N|auto>] [--self-compact=<session|no>]
 #                   [--caveman=<yes|no>] [--desk-repos="owner/a owner/b"] [--no-timers] [--yes-defaults]
+#                   [--idle-compaction=<off|keep>] [--thinking-updates=<off|keep>] [--prune-report=<yes|no>]
 #   --minimal          16 of the 21 hook entries: no postwrite check, no mutation log, no Stop gates; no consolidation skill.
 #                      Recorded as BRAIN_PROFILE in brain-kit.env, so a re-run keeps it; --full switches back.
 #   --no-embed         BM25 recall only: no torch, no model download, embedding hook and sweeper stay idle
@@ -19,12 +20,20 @@
 #   --desk-repos=      "owner/repo ..." installs the hourly desk ledger for those repos (needs gh); absent = skipped
 #   --no-timers        do not install systemd user timers or the macOS launchd agent (print the cron lines instead)
 #   --yes-defaults     no prompts at all: every question takes its default (window auto, self-compact no, caveman yes)
+#   --idle-compaction= "off" (default, 1.9.3) writes "idleCompaction": false into <project>/.claude/settings.json so the
+#                      client does not compact a session that is merely waiting for you (an answer on screen was lost
+#                      that way); "keep" writes nothing. A value you set yourself is never overwritten.
+#   --thinking-updates= "off" (default, 1.9.3) writes CLAUDE_CODE_THINKING_DISPLAY_UPDATES=0 into the same file's env,
+#                      so an answer written between two tool calls is shown, not folded into the thinking view;
+#                      "keep" writes nothing. Takes effect in the running session; no restart.
+#   --prune-report=    "yes" (default, 1.9.3) schedules scripts/prune_report.py (Monday 06:10, even ISO weeks) with the
+#                      other timers; "no" leaves it to be run by hand
 # Env: BRAIN_ROOT (~/brain) . BRAIN_DIR (<root>/vault) . CLAUDE_CONFIG_DIR (~/.claude) .
 #      BRAIN_INSTANCE (main).  Idempotent: never overwrites notes, settings or existing skills. A re-run takes its
 #      defaults from the existing <config>/brain-kit.env and keeps every line you added to that file.
 set -euo pipefail
 KIT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROFILE=""; EMBED=""; PROJECT=""; CTXWIN=""; SELFC=""; CAVE=""; DESK=""; TIMERS=1; YESDEF=0
+PROFILE=""; EMBED=""; PROJECT=""; CTXWIN=""; SELFC=""; CAVE=""; DESK=""; TIMERS=1; YESDEF=0; IDLEC="off"; THINK="off"; PRUNE="yes"
 for a in "$@"; do case "$a" in
   --minimal) PROFILE=minimal ;;
   --full) PROFILE=full ;;
@@ -36,12 +45,18 @@ for a in "$@"; do case "$a" in
   --desk-repos=*) DESK="${a#*=}" ;;
   --no-timers) TIMERS=0 ;;
   --yes-defaults) YESDEF=1 ;;
-  -h|--help) sed -n '2,23p' "$0"; exit 0 ;;
+  --idle-compaction=*) IDLEC="${a#*=}" ;;
+  --thinking-updates=*) THINK="${a#*=}" ;;
+  --prune-report=*) PRUNE="${a#*=}" ;;
+  -h|--help) sed -n '2,33p' "$0"; exit 0 ;;
   *) echo "unknown flag: $a" >&2; exit 2 ;;
 esac; done
 say(){ printf '\n== %s\n' "$1"; }
 ok(){ printf '   ok  %s\n' "$1"; }
 die(){ printf '\nFAILED: %s\n' "$1" >&2; exit 1; }
+case "$IDLEC" in off|keep) ;; *) die "--idle-compaction takes off or keep (got '$IDLEC')" ;; esac
+case "$THINK" in off|keep) ;; *) die "--thinking-updates takes off or keep (got '$THINK')" ;; esac
+case "$PRUNE" in yes|no) ;; *) die "--prune-report takes yes or no (got '$PRUNE')" ;; esac
 # Windows (docs/WINDOWS.md): Claude Code runs hooks in Git Bash (Git for Windows), so that is the shell this installer
 # supports there. A path given in the Windows form (C:\Users\me\brain) is stored in Git Bash's form (/c/Users/me/brain),
 # the form $HOME has and the hooks compare against. PYTHONUTF8: the Python steps below read and write settings.json
@@ -338,7 +353,7 @@ cp -n "$KIT"/vault-seed/knowledge/*.md "$VAULT/knowledge/" 2>/dev/null || true  
 CM="$CLAUDE_DIR/CLAUDE.md"
 if grep -q "brain-kit-operating-rules" "$CM" 2>/dev/null; then ok "CLAUDE.md block already there"
 else sed "s|<vault>|$(shown "$VAULT")|g" "$KIT/docs/CLAUDE_BLOCK.md" >> "$CM"; ok "operating rules appended to $CM"; fi
-say "(7/8) background timers (index sweeper, desk ledger)"
+say "(7/8) background timers (index sweeper, desk ledger, pruning report)"
 # The write hook only chunks a note (about 1 s); the vectors come from scripts/brain_index_sweep.sh, run by the
 # hook and by this 2-minute timer. On macOS a launchd agent does the same (1.2.0; until then macOS got only the
 # cron line, and without it new notes got no vectors). Without either (a container) the cron line does it.
@@ -394,6 +409,15 @@ if [ "$EMBED" = "1" ]; then
   else echo "   no systemd --user or launchd agent here: add this cron line for the vector sweeper:"
        echo "     */2 * * * * bash \"$BRAIN_ROOT/scripts/brain_index_sweep.sh\""; fi
 else ok "sweeper skipped (--no-embed: nothing to embed)"; fi
+# The pruning report (1.9.3): scripts/prune_report.py writes one page of counts every second Monday (even ISO weeks) into
+# <vault>/_drafts and deletes nothing; a systemd user timer where there is one, a cron line otherwise. By hand, any day:
+# python3 scripts/prune_report.py --force
+if [ "$PRUNE" = "yes" ]; then
+  if [ "$SYSD" = "1" ]; then install_unit brain-prune-report
+  elif [ "$TIMERS" = "1" ]; then echo "   no systemd --user here: add this cron line for the pruning report (or run it by hand with --force):"
+       echo "     10 6 * * 1 python3 \"$BRAIN_ROOT/scripts/prune_report.py\""
+  else ok "pruning report not scheduled (--no-timers); by hand: python3 \"$BRAIN_ROOT/scripts/prune_report.py\" --force"; fi
+else ok "pruning report not scheduled (--prune-report=no); by hand: python3 \"$BRAIN_ROOT/scripts/prune_report.py\" --force"; fi
 if [ -n "$DESK" ]; then
   if command -v gh >/dev/null 2>&1; then
     printf '%s\n' "# brain-kit desk ledger: one owner/repo per line (scripts/desk_ledger.py)" > "$BRAIN_ROOT/desk-ledger.repos"
@@ -405,18 +429,20 @@ if [ -n "$DESK" ]; then
     echo "   first run by hand: python3 \"$BRAIN_ROOT/scripts/desk_ledger.py\""
   else echo "   desk ledger skipped: gh is not on PATH"; fi
 else ok "desk ledger skipped (no repos given)"; fi
-say "(8/8) opt-ins: context window, self-compact"
+say "(8/8) opt-ins: context window, self-compact, two Claude Code settings"
+PS="$PROJECT/.claude/settings.json"; mkdir -p "$PROJECT/.claude"
 if [ "$CTXWIN" != "auto" ]; then
-  PS="$PROJECT/.claude/settings.json"; mkdir -p "$PROJECT/.claude"
-  [ -f "$PS" ] || echo '{}' > "$PS"
-  "$PYBIN" - "$PS" "$CTXWIN" <<'PY' || die "could not write $PS"
-import json, sys, pathlib
-p = pathlib.Path(sys.argv[1]); cfg = json.loads(p.read_text() or "{}")
-cfg.setdefault("env", {})["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = sys.argv[2]
-p.write_text(json.dumps(cfg, indent=2) + "\n")
-PY
-  ok "CLAUDE_CODE_AUTO_COMPACT_WINDOW=$CTXWIN in $PS (restart the session: settings env is read at startup)"
+  "$PYBIN" "$KIT/scripts/claude_settings.py" "$PS" env CLAUDE_CODE_AUTO_COMPACT_WINDOW "$CTXWIN" --force >/dev/null || die "could not write $PS"
+  ok "CLAUDE_CODE_AUTO_COMPACT_WINDOW=$CTXWIN written to $PS"
 else ok "context window: auto (nothing written; the hooks use the model's own window)"; fi
+# Two settings the author's install runs with (1.9.3; measured on 7 Dec 2026, README "Recommended Claude Code settings").
+# A key you set yourself is left as it is: scripts/claude_settings.py writes only an absent key and says what it found.
+if [ "$IDLEC" = "off" ]; then
+  R=$("$PYBIN" "$KIT/scripts/claude_settings.py" "$PS" key idleCompaction false 2>&1) && ok "$R (the client does not compact a session that is only waiting; --idle-compaction=keep writes nothing)" || echo "   $R"
+else ok "idleCompaction left alone (--idle-compaction=keep)"; fi
+if [ "$THINK" = "off" ]; then
+  R=$("$PYBIN" "$KIT/scripts/claude_settings.py" "$PS" env CLAUDE_CODE_THINKING_DISPLAY_UPDATES 0 2>&1) && ok "$R (an answer written between tool calls stays on screen; takes effect in the running session; --thinking-updates=keep writes nothing)" || echo "   $R"
+else ok "thinking-display updates left alone (--thinking-updates=keep)"; fi
 SC="$BRAIN_ROOT/scripts/self-compact.sh"
 if [ "$SELFC" != "no" ]; then
   chmod +x "$SC"

@@ -1,0 +1,11 @@
+[Unit]
+Description=brain-kit pruning report, Monday 06:10 (the script writes on even ISO weeks)
+
+[Timer]
+OnCalendar=Mon *-*-* 06:10:00
+Persistent=true
+AccuracySec=5min
+Unit=brain-prune-report.service
+
+[Install]
+WantedBy=timers.target

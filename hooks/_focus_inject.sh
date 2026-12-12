@@ -14,6 +14,23 @@
 #                               focus is truncated (default 1500 characters)
 #         BRAIN_QUIET         - on unless 0 (1.9.0, issue #32): a focus file that has not changed since it was shown
 #                               is not printed again, and the git lines are printed when they change
+#         BRAIN_FOCUS_DIFF    - on unless 0 (1.9.3): once the focus has been shown in a stretch of the session, a change
+#                               prints only its new or changed lines; a change this session made itself with Edit or
+#                               Write prints nothing, and so does a change that only removes lines
+#
+# 1.9.3 - lines only. Measured on the author's install (30 Nov 2026, one session): the focus file was printed in full
+# 37 times, 270,946 of the 512,153 characters the prompt hooks printed, and most of those changes were the session's
+# own Edit of the file a moment earlier - the hook read the line the model had just written back to it as the whole
+# file. With BRAIN_FOCUS_DIFF on (the default) the whole file is printed once per stretch of the session (the first
+# prompt, and again after a compaction); after that a change prints only the lines not shown before, under a header
+# saying the whole file was shown earlier; a change made by this very session (an Edit, Write or MultiEdit on the
+# file after the previous prompt, read from the transcript) prints nothing, and so does a change that only removes
+# lines; a change larger than 70% of the file prints the whole file again. The copy of what was shown is
+# <config>/brain-kit-state/quiet_<session>_FOCUSTXT_<instance>, the transcript size at the previous prompt is in
+# ..._FOCUSOFF_<instance>; both go with the quiet marks after a compaction. Every decision is one line in
+# brain-kit-state/focus-diff.log (time, instance, own | lines | removed | full, file length, lines printed).
+# BRAIN_FOCUS_DIFF=0 prints the whole file at every change, as 1.9.0 did. First week on the author's install (1-8 Dec
+# 2026): the prompt hooks' text per turn fell from 4,877 to 2,858 characters, the focus share of it from 53% to 30%.
 #
 # 1.9.0 - quiet. Measured on the author's install: a 10,741 character focus file was 68,189 of the 84,086 characters
 # the hooks printed in the turns counted, the same text again and again, and on another instance the git summary
@@ -72,12 +89,14 @@ fi
 # diary is re-sent on every prompt (measured: a 59 KB summary line cost 96 KB per prompt across every instance).
 # Tasks and git come first in the budget (their own cap: 1,500 characters), the focus gets the rest.
 QUIET=0; [ "${BRAIN_QUIET:-1}" != "0" ] && QUIET=1
-SID=""; ST="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/brain-kit-state"
+SID=""; TP=""; ST="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/brain-kit-state"
 if [ "$QUIET" = 1 ] && [ -n "$INPUT" ]; then
-  SID=$(printf '%s' "$INPUT" | python3 -c 'import sys,json
-try: print(json.load(sys.stdin).get("session_id","") or "")
-except Exception: print("")' 2>/dev/null)
+  { read -r SID; read -r TP; } < <(printf '%s' "$INPUT" | python3 -c 'import sys,json
+try:
+    o=json.load(sys.stdin); print(o.get("session_id","") or ""); print((o.get("transcript_path","") or "").replace("\n",""))
+except Exception: print(""); print("")' 2>/dev/null)
   case "$SID" in *[!A-Za-z0-9-]*) SID="" ;; esac
+  command -v brain_fp >/dev/null 2>&1 && TP=$(brain_fp "$TP")   # Windows: C:\... as /c/... (1.9.3; the lines-only check reads the transcript)
   [ -n "$SID" ] && mkdir -p "$ST" 2>/dev/null
 fi
 TASKS_TAIL=$(
@@ -103,21 +122,28 @@ fi
 NL=$'\n'
 FOCUS_TAIL="$TASKS_TAIL${TASKS_TAIL:+${GIT_TAIL:+$NL}}$GIT_TAIL"   # the blank line between the two sections, as before
 export FOCUS_TAIL
-# Quiet: FOCUS_SHOWN is "full" or "cut" when this very file was shown in this stretch of the session, else empty.
-FOCUS_SHOWN=""; FOCUS_STATE=""; FOCUS_SUM=""
+# Quiet: FOCUS_SHOWN is "full" or "cut" when this very file was shown in this stretch of the session, else empty;
+# FOCUS_PREV is the kind of the last showing whatever the file holds now (1.9.3: the lines-only output needs it).
+FOCUS_SHOWN=""; FOCUS_STATE=""; FOCUS_SUM=""; FOCUS_PREV=""
 if [ -n "$SID" ]; then
   FOCUS_STATE="$ST/quiet_${SID}_FOCUS_$I"; FOCUS_SUM=$(cksum < "$FOCUS" | tr ' ' '-')
   if [ -f "$FOCUS_STATE" ]; then
     IFS='|' read -r _fs _fh < "$FOCUS_STATE"
+    FOCUS_PREV="$_fh"
     [ "$_fs" = "$FOCUS_SUM" ] && FOCUS_SHOWN="$_fh"
   fi
 fi
-export FOCUS_QUIET="$QUIET" FOCUS_SHOWN FOCUS_STATE FOCUS_SUM
+# Lines only (1.9.3; BRAIN_FOCUS_DIFF, on unless 0): the copy of what was shown and the transcript size at the previous
+# prompt sit next to the quiet mark and go with it after a compaction. The decision log is one file per install.
+FOCUS_DIFF=0; [ "$QUIET" = 1 ] && [ "${BRAIN_FOCUS_DIFF:-1}" != "0" ] && FOCUS_DIFF=1
+FOCUS_TXT=""; FOCUS_OFF=""; FOCUS_LOG=""
+[ -n "$SID" ] && { FOCUS_TXT="$ST/quiet_${SID}_FOCUSTXT_$I"; FOCUS_OFF="$ST/quiet_${SID}_FOCUSOFF_$I"; FOCUS_LOG="$ST/focus-diff.log"; }
+export FOCUS_QUIET="$QUIET" FOCUS_SHOWN FOCUS_STATE FOCUS_SUM FOCUS_PREV FOCUS_DIFF FOCUS_TXT FOCUS_OFF FOCUS_LOG FOCUS_TP="$TP"
 # The renderer prints everything in one write at its very end, so a failure prints nothing and the fallback below
 # takes over. The here-document is not inside $( ): bash 3.2 (macOS /bin/bash) scans a command substitution's text
 # for quotes and parentheses, here-document or not.
 if ! python3 - "$FOCUS" "$I" "${FOCUS#$VAULT/}" <<'PY' 2>/dev/null
-import os, sys
+import json, os, sys, time
 path, inst, rel = sys.argv[1], sys.argv[2], sys.argv[3]
 def num(name, d):
     v = os.environ.get(name, "").strip()
@@ -131,6 +157,8 @@ if len(tail) > 1500:
     tail = tail[:1500] + "\n  ... [tasks/git trimmed]"
 quiet, shown = os.environ.get("FOCUS_QUIET") == "1", os.environ.get("FOCUS_SHOWN", "")
 statef, fsum = os.environ.get("FOCUS_STATE", ""), os.environ.get("FOCUS_SUM", "")
+diff, prev = os.environ.get("FOCUS_DIFF") == "1", os.environ.get("FOCUS_PREV", "")
+txtf, offf, tp, logf = (os.environ.get(k, "") for k in ("FOCUS_TXT", "FOCUS_OFF", "FOCUS_TP", "FOCUS_LOG"))
 head = "CURRENT FOCUS (%s) - from %s; update it whenever the focus changes:" % (inst, rel)
 if quiet:
     head = "FOCUS (%s) - from %s; printed again only when the file changes:" % (inst, rel)
@@ -146,6 +174,82 @@ def assemble(warns, shown, end):
     return "\n".join(warns + [head] + shown + ([end] if end else []) + ([tail] if tail else [])) + "\n"
 out = assemble(rule, ["  " + l for l in lines], "")
 how = "full"
+def own_edit():
+    # True when this session changed the focus file itself since the previous prompt: an Edit, Write or MultiEdit whose
+    # file_path ends with the file's name, in the transcript after the byte offset the previous prompt recorded. A shell
+    # command that writes is not seen (its text does not say whether it reads or writes), so that change is printed.
+    try:
+        off = int(open(offf).read().strip())
+    except Exception:
+        return False
+    if not tp or off < 0 or not os.path.isfile(tp):
+        return False
+    try:
+        if os.path.getsize(tp) < off:
+            return False
+        name = os.path.basename(path)
+        with open(tp, "rb") as fh:
+            fh.seek(off)
+            for raw in fh:
+                if name.encode("utf-8") not in raw:
+                    continue
+                try:
+                    o = json.loads(raw.decode("utf-8", "replace"))
+                except Exception:
+                    continue
+                if o.get("type") != "assistant" or o.get("isSidechain"):
+                    continue
+                for b in (o.get("message") or {}).get("content") or []:
+                    if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") in ("Edit", "Write", "MultiEdit"):
+                        fp = str((b.get("input") or {}).get("file_path") or "").replace("\\", "/")
+                        if fp == name or fp.endswith("/" + name):
+                            return True
+    except Exception:
+        return False
+    return False
+def note(verdict, n):
+    if not logf:
+        return
+    try:
+        with open(logf, "a", encoding="utf-8") as fh:
+            fh.write("%s|%s|%s|%d|%d\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), inst, verdict, len(text), n))
+    except Exception:
+        pass
+def keep(kind):
+    # the mark takes the new checksum with the previous showing's kind; the shown copy becomes the current text
+    try:
+        if statef and fsum:
+            with open(statef, "w") as fh:
+                fh.write("%s|%s\n" % (fsum, kind))
+        if txtf:
+            with open(txtf, "w", encoding="utf-8") as fh:
+                fh.write(text)
+    except Exception:
+        pass
+settled = False
+if quiet and diff and not shown and prev in ("full", "cut") and txtf and os.path.isfile(txtf) and statef and fsum:
+    # The file changed after it was shown in this stretch (1.9.3): the new lines only, nothing, or the whole file again.
+    try:
+        with open(txtf, encoding="utf-8", errors="replace") as fh:
+            old = fh.read().split("\n")
+    except Exception:
+        old = None
+    if old is not None:
+        old_set, new_set = set(old), set(lines)
+        fresh = [l for l in lines if l.strip() and l not in old_set]
+        gone = len([l for l in old if l.strip() and l not in new_set])
+        if own_edit():
+            keep(prev); note("own", 0); shown = prev; how = ""; settled = True
+        elif not fresh:
+            keep(prev); note("removed", 0); shown = prev; how = ""; settled = True
+        elif sum(len(l) + 1 for l in fresh) <= 0.7 * max(len(text), 1):
+            body = ["  " + (l if len(l) <= lmax else l[:lmax] + "... [line clipped]") for l in fresh]
+            hd = ("FOCUS (%s; new or changed lines only - the whole file was shown earlier in this stretch of the "
+                  "session%s):" % (inst, (", %d line%s removed" % (gone, "" if gone == 1 else "s")) if gone else ""))
+            out = "\n".join(rule + [hd] + body + ([tail] if tail else [])) + "\n"
+            keep(prev); note("lines", len(fresh)); how = ""; settled = True
+        else:
+            note("full", len(fresh))
 if quiet and shown in ("full", "cut"):
     # The file has not changed since it was shown in this stretch of the session: no focus lines. Warnings and the
     # tasks and git lines still go out; with none of them the hook prints nothing at all.
@@ -156,7 +260,7 @@ if quiet and shown in ("full", "cut"):
                      "is not in this context: %s" % (inst, path))
     out = "\n".join(parts + ([tail] if tail else [])).lstrip("\n")
     out = out + "\n" if out.strip() else ""
-elif len(out) > lim:
+elif not settled and len(out) > lim:
     how = "cut"
     clipped = ["  " + (l if len(l) <= lmax else l[:lmax] + "... [line clipped]") for l in lines]
     end = "  ... TRUNCATED: the whole focus (%d characters) is not in this context - Read %s" % (len(text), path)
@@ -179,6 +283,9 @@ if how and statef and fsum:      # after the write: a mark without a showing wou
     try:
         with open(statef, "w") as fh:
             fh.write("%s|%s\n" % (fsum, how))
+        if diff and txtf:        # the copy the lines-only output is read against (1.9.3)
+            with open(txtf, "w", encoding="utf-8") as fh:
+                fh.write(text)
     except Exception:
         pass
 PY
@@ -193,4 +300,7 @@ then   # no python3: a byte cap on the whole output (a byte count is never below
     printf '%s\n' "$OUT"
   fi
 fi
+# 1.9.3: where the transcript ends at this prompt. The next prompt reads from here to see whether this session itself
+# changed the focus file (Edit, Write, MultiEdit) before it prints a lines-only block for that change.
+if [ "$FOCUS_DIFF" = 1 ] && [ -n "$SID" ] && [ -n "$TP" ] && [ -f "$TP" ]; then wc -c < "$TP" | tr -d ' ' > "$FOCUS_OFF" 2>/dev/null; fi
 exit 0

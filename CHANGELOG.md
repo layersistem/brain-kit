@@ -5,7 +5,66 @@ release is a git tag (`v1.0.0`) - the tag is what the update check reads, and `V
 install is what it compares against. Every tag also has a GitHub Release that carries the same section as
 this file.
 
-## [Unreleased]
+## [1.9.3] - 2026-12-12
+
+What the author's install has run and measured since 1.9.2, in one release (issue #44; closes #39, #40, #41, #43). The
+focus file repeats only its new lines, and nothing at all when the session itself just edited it; a pruning report
+counts what the kit and your rules cost every second Monday; the installer writes two Claude Code settings that each
+cost the author an answer on screen; the delivery gate drops the phrase class that was wrong 15 times out of 15; the
+usage report stops counting Code Mode's REPL records as API calls; two notes on the client's Concise style and Code
+Mode, with the numbers. Nothing new to wire: `UPGRADE.md`, "Coming from 1.9.2".
+
+### Added
+- `BRAIN_FOCUS_DIFF` (on by default): once the focus file has been shown in a stretch of a session, `hooks/_focus_inject.sh`
+  prints only the lines not shown before when the file changes, under a header saying the whole file was shown earlier.
+  A change this very session made itself (an Edit, Write or MultiEdit on the file after the previous prompt, read from
+  the transcript) prints nothing - the model wrote the line a moment ago; a change that only removes lines prints
+  nothing; a change larger than 70% of the file prints the whole file again; after a compaction the whole file comes
+  back once, as in 1.9.0. The shown copy is `brain-kit-state/quiet_<session>_FOCUSTXT_<instance>`, the transcript size
+  at the previous prompt `..._FOCUSOFF_<instance>`, both next to the quiet mark and cleared with it; one line per
+  decision (`own`, `lines`, `removed`, `full`) in `brain-kit-state/focus-diff.log`. Measured on the author's install:
+  on 30 Nov 2026 the focus file was printed in full 37 times in one session, 270,946 of the 512,153 characters the
+  prompt hooks printed, and most of the changes were the session's own edit; with lines-only output the prompt hooks'
+  text per turn fell from 4,877 to 2,858 characters over the first week (1-8 Dec), the focus share of it from 53% to
+  30%. `0` prints the whole file at every change.
+- `scripts/prune_report.py` and `scripts/systemd/brain-prune-report.{service,timer}`: one page of counts every second
+  Monday (06:10, even ISO weeks; `--force` any day, `--days N`, `--out DIR`) in `<vault>/_drafts/prune-report-<date>.md`,
+  deleting nothing: the gates' decisions and blocks in the window from their logs, the verdict ledger's rows per
+  verdict, the hooks wired in `settings.json` and any entry whose file is gone, each `CLAUDE.md`'s size, sections and
+  words in capitals, the auto-memory files and how many have not changed in 90 days, skills, timers, the flags waiting
+  in `_drafts`; the last section turns them into questions with the number next to each (a gate with 0 blocks, a flag
+  older than a week, a `CLAUDE.md` past 20 KB, memory files older than 90 days). `setup.sh` installs the timer with the
+  others (`--prune-report=no` leaves it); without systemd it prints the cron line. The author's house ran the page for
+  two weeks before this: two runs, three decisions taken by the human from a number on it (fourteen memory notes kept,
+  one hook removed, one gate removed after 19 false blocks against 0 real ones).
+- `scripts/claude_settings.py`: writes one key or one `env` entry into a `settings.json` and leaves the rest of the
+  file alone; a key that is present is kept and reported unless `--force`. `setup.sh` uses it for the context window
+  and for the two settings below.
+- `setup.sh` writes two Claude Code settings into `<project>/.claude/settings.json`, only when the key is absent (#39):
+  `"idleCompaction": false` (`--idle-compaction=keep` skips it) - Claude Code 2.1.337 compacted a session that was only
+  waiting for the human, at 440k and at 248k of a 1M window on 7 Dec 2026, and the answer to the human's last question
+  went off the screen with it; thirteen "auto" compactions since 22 Nov on that install had the same cause - and
+  `CLAUDE_CODE_THINKING_DISPLAY_UPDATES=0` in `env` (`--thinking-updates=keep` skips it) - with the thinking display in
+  its "updates" mode an answer written between two tool calls is folded into the collapsible thinking view and never
+  shown: eleven such answers in five days, three of them answers the human was waiting for. The variable takes effect
+  in the running session, so the installer no longer says "restart the session: settings env is read at startup"; it
+  says what it wrote.
+- `README.md`, "Recommended Claude Code settings" (#43): the two settings above, the client's Concise output style
+  (seven days before and after on the author's install, screen answers only: 1,001 answers, mean 520 characters, 48
+  over 1,500, 30 length-gate blocks, against 527 answers, mean 384, 7 over 1,500, 2 blocks; the kit does not switch it
+  on) and Code Mode (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1`; 23 hours on two instances: tool calls per request 5 to 6
+  times higher, total tokens +18% on one and -46% on the other, turns that run for hours; not set by the kit).
+- `docs/DISCIPLINE.md` 5, the answer-once rule (#40): the answer to the human is the final text of the turn, written
+  once - not a sentence before the first tool call that the end expands, not an answer between two tool calls, not a
+  closing recap. Eleven mid-turn answers lost in five days on the author's install are the measurement behind it.
+
+### Changed
+- `hooks/delivery-gate-stop.sh`, `patterns/delivery-open-ends.en.txt`, `patterns/delivery-open-ends.tr.txt`: the gate
+  matches one class, an option or a question handed back to the human. The 1.9.2 lists also matched a check the answer
+  said it did not do ("not tested", "unverified", "could not measure"); on the author's install, 1-8 Dec 2026, that
+  class blocked 15 times and every one of them was a report about something outside the task (what was not measured,
+  and why), while the option class blocked 5 times, all real. The fallback list inside the hook and the reason text
+  follow. A project file of your own (`<project>/.claude/delivery-patterns`) is not touched.
 
 ### Fixed
 - `scripts/usage_report.py` (#41): a Code Mode session's REPL-side tool calls, written to the transcript as assistant
@@ -13,6 +72,39 @@ this file.
   reported 8,202 calls for 1,531 real ones and a context per call of 47k instead of 252k; token totals were right.
   A call is now keyed on `requestId` (then `message.id`, then `uuid`), and a record with a `<synthetic>` model or an
   all-zero usage is skipped. `README.md` and `docs/DISCIPLINE.md` 9 name the third trap.
+
+### Measured
+- Linux (Ubuntu 24.04, bash 5.2.21, Python 3.12.3, jq 1.7), 43 checks of the items above against the 1.9.2 tree in a
+  throwaway home (`sinama193.sh`): 43 of 43. Among them: the focus file prints in full on the first prompt, nothing while
+  unchanged, one line under the lines-only header when a line is added from outside, nothing when the session's own
+  Edit record stands in the transcript after the previous prompt (log: `own`), nothing when a line is only removed
+  (`removed`), the whole file again when the change is larger than 70% of it (`full`), with `BRAIN_FOCUS_DIFF=0`, and
+  after the quiet marks are cleared, where 1.9.2 printed the whole file for the same one-line change; a 1,600-character
+  added line is clipped in the lines-only output with the focus-rule warning first; without a session id everything is
+  printed. The gate passes "was not tested" where 1.9.2 blocked it, blocks "let me know if", "shall I also ...?" and
+  "want me to" (the fallback list inside the hook too), passes the Turkish "sınanmadı" and blocks "istersen" from the
+  shipped Turkish file, and neither pattern file carries the dropped class. `claude_settings.py` creates a missing file,
+  reports an unchanged value, keeps a key you set and overrides it only with `--force`, adds an env entry beside the
+  ones there, and leaves a file that is not JSON alone with exit 1. The pruning report writes its six sections from
+  fabricated logs (2 decisions and 0 blocks, 2 and 1), ledger rows, a wired hook whose file is gone, a 33-byte
+  `CLAUDE.md`, a memory file and a flag dated 2025, lists the silent gate, the old flag and the old file under
+  Decisions, honours `--out` and `--days`, and says "no gate log" and "ledger not found" instead of raising when there
+  is nothing to read. `setup.sh` refuses a wrong value for each of the three new flags and lists them in `--help`.
+- Mac (macOS 27.2.1, Apple silicon, bash 3.2.57, 12 December 2026), the same 43 checks in a throwaway directory, both
+  trees unpacked from an archive, nothing installed: 43 of 43 with Homebrew Python 3.14.6, and 43 of 43 again with
+  Apple's Python 3.9.6.
+- Linux acceptance run (Ubuntu 24.04 container: README prerequisites, clean install, re-install, upgrade from 1.9.2,
+  bash 3.2 syntax on 32 shell files, Python 3.9 compile and a 3.10+ construct scan on 28 scripts, secret scan over 111
+  commits, recall on a vault of 2,003 notes): 23 of 23 in 78 s. The clean install takes 4 s, wires 21 hook entries and
+  writes both settings (`written idleCompaction=false`, `written env CLAUDE_CODE_THINKING_DISPLAY_UPDATES=0`); the
+  re-install reports both `unchanged`; the upgrade from a 1.9.2 install writes them, ends with 22 entries (the user's
+  own kept), no entry missing, no matcher left on an older value, no duplicate, and the user's three env values as they
+  were; the container has no systemd, so the installer prints the cron line for the pruning report; recall median 239 ms
+  over 2,003 notes, the positive check finds a note written a moment earlier in 201 ms; the largest hook output is
+  8,454 characters, under the 9,000 ceiling, and every hook exits 0.
+- Not measured on Windows: no machine is available. The new code is shell and Python that the Mac run exercised under
+  bash 3.2 and Python 3.9; the Windows layer (`_platform.sh`) is untouched, and the lines-only check reads the transcript
+  path through `brain_fp` as the other hooks do.
 
 ## [1.9.2] - 2026-12-06
 

@@ -83,6 +83,16 @@ blocking stop hook, a tool result, an error, a user interrupt - do not rebuild t
 scratch. The text is already on the user's screen; a full rewrite prints it twice. Do the
 missing action, then reply with the delta only.
 
+Its sibling is the answer-once rule (1.9.3, issue #40): the answer to the human is the final text of
+the turn, written once. Not a sentence before the first tool call that the end then expands, not an
+answer between two tool calls, not a closing recap of what the turn already said. Measured on the
+author's install, 3 to 7 December 2026: eleven answers written between tool calls never reached the
+screen, because the client's thinking display folded them into its collapsible "updates" view, and
+three of them were answers the human was waiting for. `setup.sh` now writes
+`CLAUDE_CODE_THINKING_DISPLAY_UPDATES=0` into the project's settings for that reason, and the rule
+holds on its own: an answer written once, at the end, cannot be lost that way. One line before a tool
+call is fine when it says what is about to happen; the answer itself comes last.
+
 ## 6. Nightly consolidation: propose, then approve
 
 Run `brain_consolidate.py` on a schedule or at the end of a session. It gathers the window's

@@ -1,15 +1,16 @@
 #!/bin/bash
 . "$(dirname "$0")/_dryrun.sh"   # dry-run layer: HOOK_DRY_RUN=1 -> report instead of block
-# Stop hook - DELIVERY GATE (1.9.2). Blocks a turn whose final answer leaves an open end: a check it says it did
-# not do ("not tested", "unverified", "I did not measure"), or an option handed back to the human instead of a
-# finished delivery ("let me know if", "want me to", "shall I also ...?").
+# Stop hook - DELIVERY GATE (1.9.2; one phrase class since 1.9.3). Blocks a turn whose final answer hands an option
+# or a question back to the human instead of a finished delivery ("let me know if", "want me to", "shall I also ...?").
 #
-# The failure it exists for: a model finishes most of a task and closes with "I haven't tested the migration path,
-# let me know if you want me to". The human then spends a turn saying "yes, test it", on work that was inside the
-# task to begin with. On the author's install the same gate (word matching, no model call) ran for five days before
-# this release: 140 turn endings, 10 blocks, 5 of them real - two option sentences withdrawn, three measurements
-# done in the same turn; the other five fell on turns with no tool call, where the sentence was a report, not an
-# offer. The cost of a false block is one extra message; the cost of a miss is a task handed back half done.
+# The failure it exists for: a model finishes most of a task and closes with "let me know if you want me to test the
+# migration path". The human then spends a turn saying "yes, test it", on work that was inside the task to begin
+# with. On the author's install the gate (word matching, no model call) ran for five days before 1.9.2: 140 turn
+# endings, 10 blocks, 5 of them real. Until 1.9.3 it also matched a check the answer said it did not do ("not
+# tested", "unverified", "I did not measure"): measured over 1-8 Dec 2026 that class blocked 15 times, every one a
+# report about something outside the task (what was not measured, and why), while the option class blocked 5 times,
+# all real - so the first class left the two pattern files and the fallback list below. The cost of a false block is
+# one extra message; the cost of a miss is a task handed back half done.
 #
 # RULE: the last assistant text of the turn, with fenced code and double-quoted text removed, is matched against
 # the open-end phrases. A match blocks once, with the phrase in the reason: do the thing now if it is inside the
@@ -47,7 +48,7 @@ RX_FILE="${BRAIN_DELIVERY_RX_FILE:-$CWD/.claude/delivery-patterns}"
 if [ -f "$RX_FILE" ]; then
   RX=$(grep -v '^[[:space:]]*#' "$RX_FILE" | grep -v '^[[:space:]]*$' | paste -sd '|' -)
 else
-  RX="(not|never|haven't|have not|didn't|did not|wasn't|was not) (yet )?(been )?(tested|verified|checked|measured|confirmed|run)|(untested|unverified|unchecked|unmeasured|unconfirmed)|let me know (if|whether|when)|(would|do) you (like|want) me to|want me to|(shall|should) i [a-z]+"
+  RX="let me know (if|whether|when)|(would|do) you (like|want) me to|want me to|(shall|should) i [a-z]+"
 fi
 [ -z "$RX" ] && exit 0
 M=$(printf '%s' "$PLAIN" | grep -oiE "$RX" 2>/dev/null | head -1 | cut -c1-80)
@@ -58,5 +59,5 @@ if [ -z "$M" ]; then
 fi
 printf '%s|block|%s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$M" >> "$LOG" 2>/dev/null
 dry_guard "delivery-gate-stop" "open end"
-jq -n --arg m "$M" '{decision:"block", reason:("DELIVERY GATE: the answer leaves an open end: [" + $m + "]. If that thing is inside the task, do it now (test, check, measure, run) and write the result. If it is outside the task, record it where your work is tracked and do not offer it: with an order you do it, without one you do not ask. The answer already on screen stays - add at most two lines saying what you completed; do not rewrite or repeat it.")}'
+jq -n --arg m "$M" '{decision:"block", reason:("DELIVERY GATE: the answer hands an option back to the human: [" + $m + "]. If that thing is inside the task, do it now and write the result. If it is outside the task, record it where your work is tracked and do not offer it: with an order you do it, without one you do not ask. The answer already on screen stays - add at most two lines saying what you completed; do not rewrite or repeat it.")}'
 exit 0

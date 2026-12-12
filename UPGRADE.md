@@ -60,6 +60,26 @@ stays, and the previous file is kept as `brain-kit.env.bak.<epoch>`. From 1.2.3 
 those lines (`BRAIN_PROFILE`): a `--minimal` install stays minimal on a re-run without the flag, and
 `--full` switches it back. A re-run never removes a hook entry that is already wired.
 
+### Coming from 1.9.2
+
+The updater brings the code and nothing new needs wiring: the focus hook, the delivery gate, the pattern files, the
+usage report and the two new scripts are files `scripts/update.sh` replaces. Two things do not happen by themselves:
+
+1. **The two Claude Code settings.** 1.9.3's `setup.sh` writes `"idleCompaction": false` and, under `env`,
+   `CLAUDE_CODE_THINKING_DISPLAY_UPDATES=0` into `<project>/.claude/settings.json`, each only when the key is absent.
+   `update.sh` never touches that file. Re-run `setup.sh` from the new tree (a re-run keeps every choice and every line
+   of yours), or add the two by hand; `--idle-compaction=keep` and `--thinking-updates=keep` skip either one. Tell the
+   user what each does in one sentence (README, "Recommended Claude Code settings") - both change how the client
+   behaves, not how the kit does.
+2. **The pruning report timer.** The same re-run installs `brain-prune-report.timer` with the other timers where there
+   is a systemd user session, or prints the cron line. Without it the report runs by hand:
+   `python3 "$BRAIN_ROOT/scripts/prune_report.py" --force`.
+
+Tell the user what changed: the focus file repeats only its new lines and stays silent when the session itself just
+edited it; an answer that reports what was not measured is no longer sent back by the delivery gate, only one that
+hands an option back; a pruning report arrives every second Monday in `_drafts`; the usage report no longer counts
+Code Mode's REPL records as API calls.
+
 ### Coming from 1.9.1
 
 The updater brings the code. One step follows for a `full` install, and it does not happen by itself:

@@ -4,12 +4,10 @@
 # file to <project>/.claude/delivery-patterns (or point BRAIN_DELIVERY_RX_FILE at a copy) and edit it to your own
 # phrasing; the file REPLACES the built-in list, it does not extend it.
 #
-# (A) a check the answer admits it did not do
-(not|never|haven't|have not|hasn't|has not|didn't|did not|wasn't|was not|weren't|were not|isn't|is not|aren't|are not|couldn't|could not) (yet )?(been )?(tested|verified|checked|measured|confirmed|validated|run|executed|tried|benchmarked)
-(untested|unverified|unchecked|unmeasured|unconfirmed|unvalidated)
-without (testing|verifying|checking|measuring|running|confirming) (it|this|that|them)
-(i|we) (did not|didn't|have not|haven't|could not|couldn't) (test|verify|check|measure|confirm|run|validate|try) (it|this|that|them|the)
-# (B) an option or a question left for the human instead of a finished delivery
+# One class since 1.9.3: an option or a question left for the human instead of a finished delivery. The 1.9.2 list
+# also matched a check the answer admitted it did not do (not tested, unverified, could not measure). On the author's
+# install, 1-8 Dec 2026, that class blocked 15 times and every one was a report about something outside the task
+# (what was not measured, and why), not an open end; the option class blocked 5 times, all of them real.
 let me know (if|whether|when)
 (if|whenever|once) you('d| would)? (like|want|prefer|need)
 (would|do) you (like|want) me to

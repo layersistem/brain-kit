@@ -1,0 +1,10 @@
+# brain-kit: the pruning report (scripts/prune_report.py). Installed by setup.sh into ~/.config/systemd/user/ with
+# %h/brain replaced by your BRAIN_ROOT; the timer next to it fires every Monday at 06:10 and the script writes a page
+# on even ISO weeks only. Standard library: the system python3 is enough.
+[Unit]
+Description=brain-kit pruning report (counts about gates, hooks, rules and memory; deletes nothing)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/env python3 %h/brain/scripts/prune_report.py
+Nice=10
