@@ -14,6 +14,10 @@ instruction from the user.
 
 ## Before you touch anything
 
+**Coming from more than one release back?** Work through the "Coming from" sections below from the oldest
+one that applies to the newest, in that order: each section assumes the one before it was done. (Until 1.9.5
+this rule stood only inside the 1.3.0 section.)
+
 1. **Ask.** An update replaces hook code that runs on every prompt. Unless the user has already said
    "update it", ask and wait.
 2. **Show what will change**, do not describe it from memory:
@@ -37,6 +41,10 @@ sentences - what they gain, and anything that changes behaviour they rely on.
 bash "$BRAIN_ROOT/scripts/update.sh"          # asks before writing; --yes only if the user already said yes
 ```
 
+On Windows (Git Bash) `python3` can be the Microsoft Store placeholder, which opens the Store instead of running
+anything: wherever this file says `python3`, use `"$BRAIN_ROOT/.venv/Scripts/python.exe"` (docs/WINDOWS.md §1.2
+and §8).
+
 It installs the **tag**, not the tip of `main`, so you get the tree that was released and tested, not
 whatever landed an hour ago. It writes only `$BRAIN_ROOT/hooks`, `$BRAIN_ROOT/scripts`,
 `$BRAIN_ROOT/patterns`, `$BRAIN_ROOT/docs` (from 1.2.0 on), `$BRAIN_ROOT/VERSION` and, from 1.2.3 on,
@@ -59,6 +67,37 @@ the existing `brain-kit.env` and merges into it: the lines it owns are updated, 
 stays, and the previous file is kept as `brain-kit.env.bak.<epoch>`. From 1.2.3 on the profile is one of
 those lines (`BRAIN_PROFILE`): a `--minimal` install stays minimal on a re-run without the flag, and
 `--full` switches it back. A re-run never removes a hook entry that is already wired.
+
+### Coming from 1.9.4
+
+Two new hooks, one hook under a wider matcher, one installer option, and a re-run that remembers more.
+
+1. **Run `setup.sh` again.** 1.9.5 adds `word-gate-prompt.sh` (UserPromptSubmit) and `word-gate-tool.sh` (PreToolUse,
+   every tool) and moves `observe-mutations.sh` from `Bash|Write|Edit|MultiEdit` to `*`; `scripts/update.sh` copies the
+   files (including the new `scripts/word_gate/` folder) but wires nothing. The re-run is idempotent: existing entries
+   are kept, the old observe entry is moved under the new matcher, nothing is duplicated. Pass `--word-gate=no` if you
+   do not want the gate; a minimal install does not get it unless you pass `--word-gate=yes`.
+2. **What the re-run now remembers.** From 1.9.5 `brain-kit.env` also carries the project, the caveman answer,
+   `--idle-compaction`, `--thinking-updates`, `--prune-report`, `--no-timers`, `--permission-mode` and `--word-gate`, and a
+   re-run without the flag keeps each of them. The first re-run after this upgrade has no such lines yet, so this one time
+   give the flags you care about (an earlier `--caveman=no`, for example); from then on they are kept.
+3. **The checkout is not the project.** If you ran `./setup.sh` inside the cloned folder without `--project=DIR`, the
+   1.9.3 client settings (`idleCompaction`, `CLAUDE_CODE_THINKING_DISPLAY_UPDATES`) and any context window or self-compact
+   choice went into `<clone>/.claude/settings.json`. 1.9.5 writes nothing there and says so; run `setup.sh` from your
+   project, or with `--project=DIR`, and move or delete the clone's `.claude/settings.json` by hand.
+4. **The gate's state and log.** `<agent-config-dir>/brain-kit-state/word-gate/<session>` holds the mode, two lines;
+   `brain-kit-state/word-gate.log` one row per decision (time, instance, model, mode, tool, target, block or warn or
+   mode). `BRAIN_WORD_GATE=0` in `brain-kit.env` turns both hooks off without unwiring them; `BRAIN_WORD_GATE_PROBLEM=block`
+   makes a problem report a locked turn (default: a warning). README "The word gate" says what locks, what opens and what
+   was measured.
+5. **The observation stream grows.** With the `*` matcher every tool call leaves a line, reads included (about 89
+   lines and 7.7 KB a day on the author's install), and a subagent's calls go to `observations-agent_<instance>_<day>.md`,
+   which consolidation does not read. `BRAIN_OBSERVE_READS=0` restores the mutation-only stream.
+
+`--permission-mode=auto` is new and optional: it writes `permissions.defaultMode = "auto"` into the project's
+`settings.json` (`bypass` writes `bypassPermissions`); without the flag nothing is written. Five lines to report: the
+version, the hook count after the re-run (23 in the full profile, 21 with `--word-gate=no`), the matcher of
+`observe-mutations.sh`, whether the word gate is wired, and where the project writes went.
 
 ### Coming from 1.9.3
 
@@ -102,8 +141,9 @@ The updater brings the code. One step follows for a `full` install, and it does 
 Nothing else: the due block's lines-only output, the shared env loader, the apostrophe fix in `setup.sh`, the retry
 in `brain_consolidate.py --llm` and the `brain_verdict.py` fix are code, and `scripts/update.sh` brings them.
 
-Tell the user what changed: the due block repeats only its new lines; an answer that ends on "not tested" or "let me
-know if" is sent back once to finish or to record; a plain line in `brain-kit.env` no longer overrides a variable
+Tell the user what changed: the due block repeats only its new lines; an answer that leaves the human an option or a
+question ("let me know if") is sent back once to finish or to record (1.9.3 narrowed the list: a bare "not tested" no
+longer blocks); a plain line in `brain-kit.env` no longer overrides a variable
 they exported; a vault path with an apostrophe installs; private mode now sees MultiEdit and NotebookEdit.
 
 ### Coming from 1.9.0

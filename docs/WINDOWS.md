@@ -299,7 +299,24 @@ same on Windows, except `--self-compact`.
 To see what one hook does, run it by hand in Git Bash with a payload on standard input and `bash -x` in front of
 the hook path. `scripts/install-check.sh` shows how such a payload is built.
 
-## 8. Remove the kit
+## 8. Update the kit
+
+When a session start says a newer release exists, the model follows `UPGRADE.md`; on Windows three things differ.
+Run everything in Git Bash, not PowerShell:
+
+```bash
+export BRAIN_ROOT="$HOME/brain"
+bash "$BRAIN_ROOT/scripts/update.sh" --dry-run     # shows the CHANGELOG section and the files it would replace
+bash "$BRAIN_ROOT/scripts/update.sh"               # asks before writing
+```
+
+Wherever `UPGRADE.md` says `python3`, use `"$BRAIN_ROOT/.venv/Scripts/python.exe"`: a bare `python3` can be the
+Microsoft Store placeholder (section 1.2). When the CHANGELOG section says a hook, a skill or a settings change was
+added, re-run the installer from the checkout as in section 3 (`cd ~/brain-kit && git pull && ./setup.sh`); the
+re-run keeps the existing hook entries and recreates the scheduled task if it is missing. Restart Claude Code
+afterwards, then run the checks in section 4.
+
+## 9. Remove the kit
 
 ```powershell
 schtasks /Delete /TN "brain-kit index sweep" /F
@@ -312,7 +329,7 @@ between the `brain-kit-operating-rules` markers in `~/.claude/CLAUDE.md`, and de
 somewhere else first unless the user says the notes can go.** The embedding model is in
 `~/.cache/huggingface` (4.3 GB) and can be deleted separately.
 
-## 9. What to report
+## 10. What to report
 
 When the five checks pass, report in five lines: the kit version (`cat ~/brain/VERSION`), full or `--no-embed`,
 the hook count from check 1, the `index:` line of the install check, and that the user has to restart Claude

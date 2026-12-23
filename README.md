@@ -86,9 +86,10 @@ On Windows run these in Git Bash and use `python` where a line says `python3`; t
 [`docs/WINDOWS.md`](docs/WINDOWS.md). On any system, `bash ~/brain/scripts/install-check.sh` then tells you in five
 lines whether the hooks do their work: it writes a test note, hands the hooks a real payload and removes the note.
 
-Restart your agent session afterwards so the hooks load. `--minimal` wires 16 of the 21 hook entries:
+Restart your agent session afterwards so the hooks load. `--minimal` wires 16 of the 23 hook entries:
 everything except the vault hygiene check (`postwrite-check.sh`), the observation stream
-(`observe-mutations.sh`) and the three Stop gates, and it skips the consolidation skill. The choice is
+(`observe-mutations.sh`), the two word gate hooks (`word-gate-prompt.sh`, `word-gate-tool.sh`; 1.9.5) and the three
+Stop gates, and it skips the consolidation skill. The choice is
 written to `brain-kit.env` as `BRAIN_PROFILE`, so a later `./setup.sh` keeps it; `--full` switches back. The
 `five-gates` skill installs in both profiles, caveman in either unless you say no. Then run the dense-recall daemon as a service
 (recommended, `docs/DENSE_RECALL.md`) - recall is hybrid the moment it is up, BM25-only until then.
@@ -102,9 +103,12 @@ landed in `settings.json`, checks that recall answers a query, and reports back 
 
 ## What the installer asks, and what it installs on its own
 
-`setup.sh` asks three questions before installing. An empty answer takes the default shown in brackets (the
-window: auto, nothing written; self-compact: no; caveman: yes since 1.8.0), and so does a non-interactive run
-(stdin not a terminal) without the matching flag:
+`setup.sh` asks up to seven questions before installing: three paths (brain root, agent config dir, and the
+project dir whose `.claude/settings.json` and `CLAUDE.md` take the opt-ins), the three opt-ins below, and the
+desk ledger repos (an empty answer skips the ledger); a `y` to self-compact also asks for the tmux session name.
+An empty answer takes the default shown in brackets (the window: auto, nothing written; self-compact: no;
+caveman: yes since 1.8.0), and so does a non-interactive run (stdin not a terminal) without the matching flag.
+The three opt-ins:
 
 ```
 Context window for the warnings and auto-compact: 'auto' uses the model's own window, a number of tokens
@@ -136,7 +140,19 @@ Running `setup.sh` again (an upgrade, or a changed answer) takes its defaults fr
 `<agent-config-dir>/brain-kit.env` and merges into it: the lines it owns are updated in place, every line
 you added stays, and the previous file is kept as `brain-kit.env.bak.<epoch>` (1.2.0; before, the file was
 rewritten and a custom `BRAIN_DIR` went back to the default). A BM25-only install stays BM25-only on a
-re-run without `--no-embed`; `BRAIN_EMBED=1 ./setup.sh` switches it to the full install.
+re-run without `--no-embed`; `BRAIN_EMBED=1 ./setup.sh` switches it to the full install. Since 1.9.5 the re-run keeps
+every other choice as well: the project, the caveman answer, `--idle-compaction`, `--thinking-updates`, `--prune-report`,
+`--no-timers`, `--permission-mode` and `--word-gate` are written to `brain-kit.env` and are the next run's defaults (until
+1.9.4 a re-run without the flag put each of them back to its default). A flag, an exported variable or an answer still
+wins.
+
+Two options came with 1.9.5 and have no question: `--permission-mode=auto|bypass|keep` writes `permissions.defaultMode`
+into the project's `settings.json` (`keep`, the default, writes nothing; the section "Recommended Claude Code settings"
+has the measurement), and `--word-gate=yes|no` wires or leaves out the two word gate hooks (yes in the full profile, no
+in `--minimal`; the section "The word gate"). The checkout itself is never the project: when `setup.sh` runs inside the
+cloned folder without `--project=DIR`, as the Quick start does, it installs everything user-level and says that the
+context window, the client settings and self-compact were not written anywhere; run it again from your project, or with
+`--project=DIR`, for those (until 1.9.4 they landed in the clone's own `.claude/settings.json`).
 
 The third is a writing style, not a memory feature. `skills/caveman` makes the agent drop filler and
 articles in chat while keeping every technical detail exact, and write deliverables (docs, mails, PR
@@ -183,6 +199,11 @@ is found by name; it is installed only when `gh` is on PATH and you list repos (
       +--> [UserPromptSubmit] context-inject.sh ----> how full the context is, delta since last prompt,
                                                      warning at 50% of the window, hard order at 65%
                                                      (self-compact when installed; Claude Code only)
+      +--> [UserPromptSubmit] word-gate-prompt.sh --> the session's mode from your words: a read-only
+                                                     phrase locks, an explicit order opens (1.9.5)
+  you call any tool
+      +--> [PreToolUse] word-gate-tool.sh ---------> denies a write or a mutating shell command while the
+                                                   mode is locked; reads and consultation pass (1.9.5)
   you write a decision record (<vault>/decision/*.md)
       +--> [PreToolUse] decision-recall.sh -------> brain_decision_recall.py: A TOPIC (closest notes) and
                                                    B OBJECTION (the research notes among them), handed to
@@ -194,18 +215,22 @@ is found by name; it is installed only when `gh` is on PATH and you list repos (
       |                                                     background (hook-started + a 2-minute timer)
       +--> [PostToolUse] postwrite-check.sh ----------> ghost-link + orphan-note + empty-note check (the file just written)
                                                         (a reminder when the text holds prediction wording and no @expect; BRAIN_EXPECT=0: off)
-  you mutate anything (write, edit, state-changing shell)
+  you call any tool (1.9.5; until 1.9.4 only a write, an edit or a state-changing shell command)
       +--> [PostToolUse] observe-mutations.sh --------> _drafts/observations_<instance>_<day>.md
-                                                       (append-only trail, secrets masked, kept out
-                                                        of retrieval; consolidation reads it and flags
+                                                       (append-only trail, one line per call, reads
+                                                        included, secrets masked, kept out of retrieval;
+                                                        a subagent's calls go to observations-agent_...;
+                                                        consolidation reads the main file and flags
                                                         work no decision record explains as [NO-DR])
 
   end of turn
       +--> [Stop] identical-answer-stop.sh ----------> blocks a byte-for-byte repeat of the previous answer
       +--> [Stop] unsearched-absence-stop.sh --------> blocks "no record of <name>" when <name> was never
                                                        searched in this turn (at most 2 blocks per turn)
-      +--> [Stop] delivery-gate-stop.sh -------------> blocks an answer that ends on "not tested" or
-                                                       "let me know if" (once per turn; 1.9.2)
+      +--> [Stop] delivery-gate-stop.sh -------------> blocks an answer that hands the human an option or a
+                                                       question instead of a finished delivery ("let me know
+                                                       if", "want me to"; once per turn; 1.9.2, narrowed in
+                                                       1.9.3: a bare "not tested" no longer blocks)
 
   before compaction
       +--> [PreCompact] precompact-snapshot.sh ------> _drafts/compact_snapshot_<instance>.md
@@ -299,15 +324,16 @@ a number on it, among them a gate removed after 19 false blocks against 0 real o
 
 ## Recommended Claude Code settings
 
-Four settings of the client itself, measured on the author's install. The first two the installer writes for you
-(1.9.3, only when the key is absent; `--idle-compaction=keep` and `--thinking-updates=keep` skip them); the other two
-are yours to switch on.
+Five settings of the client itself, measured on the author's install. The first two the installer writes for you
+(1.9.3, only when the key is absent; `--idle-compaction=keep` and `--thinking-updates=keep` skip them); the permission
+mode it writes when you ask for it (1.9.5, `--permission-mode=auto`); the other two are yours to switch on.
 
 | Setting | Where | Why, measured |
 |---|---|---|
 | `"idleCompaction": false` | `<project>/.claude/settings.json` | Claude Code 2.1.337 compacted a session that was only waiting for the human ("Compacted while idle, before the prompt cache expired"), at 440k and at 248k of a 1M window on 7 Dec 2026, and the answer to the human's last question went off the screen with it; thirteen "auto" compactions since 22 Nov on that install had the same cause. One key, effective at once |
 | `CLAUDE_CODE_THINKING_DISPLAY_UPDATES=0` | `env` in the same file | with the client's thinking display in its "updates" mode, an answer written between two tool calls is folded into the collapsible thinking view and never shown: eleven such answers in five days (3-7 Dec 2026), three of them answers the human was waiting for. The variable takes effect in the running session; the answer-once rule in `docs/DISCIPLINE.md` 5 is the other half of the fix |
-| Concise output style | `/config`, Output style; or `"outputStyle": "Concise"` in the same file | the built-in style (2.1.237): result first, no narration, no recap. Seven days before and seven after on the author's install, screen answers only: 1,001 answers with a mean of 520 characters, 48 of them over 1,500, against 527 with a mean of 384 and 7 over 1,500; the length gate blocked 30 times before and 2 after. Not switched on by the kit: it changes every answer you read, so it is your call |
+| Concise output style | `/config`, Output style; or `"outputStyle": "Concise"` in the same file | the built-in style (2.1.237): result first, no narration, no recap. Seven days before and seven after on the author's install, screen answers only: 1,001 answers with a mean of 520 characters, 48 of them over 1,500, against 527 with a mean of 384 and 7 over 1,500; the length gate blocked 30 times before and 2 after. On four more of the author's instances that answered at least 50 times in both weeks (switched on 12 or 13 Dec 2026, the week before against the week after): 2,322 answers with a mean of 348 characters, 62 over 1,500 and 79 length-gate blocks, against 1,879 answers with a mean of 310, 28 over 1,500 and 43 blocks; one of the four (mean 252 before, 263 after) did not get shorter. Not switched on by the kit: it changes every answer you read, so it is your call |
+| `permissions.defaultMode: "auto"` | `<project>/.claude/settings.json`, written by `--permission-mode=auto` (1.9.5); or `claude --permission-mode auto` for one session | the client's own classifier stops a destructive step and asks about nothing else, so an unattended session neither waits on a prompt nor runs with every check off. The author's instances run in it since 15 Dec 2026; on the author's own install, 15-19 Dec: one refusal by the classifier (a subagent whose command carried a force push, a correct stop), one side effect (an interrupted desk message, fixed), no permission prompt. `bypass` writes `bypassPermissions`; the default `keep` writes nothing |
 | Code Mode (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1`) | `env` in the same file | the agent calls tools from a REPL instead of one at a time. Measured over 23 hours on two unattended instances against the same window of their previous session: context per request unchanged (250-290k), tool calls per request 5 to 6 times higher, total tokens +18% on one and -46% on the other, turns that run for hours and a context compacted mid-turn at the harness ceiling; errors and gate blocks unchanged; the quality of the work was not measured. Not set by the kit. `scripts/usage_report.py` knows the REPL's synthetic records (1.9.3, #41); a counter that keys on `message.id` reports five times the real call count |
 
 ## Prostheses: what each part stands in for
@@ -337,7 +363,8 @@ daily use, adding one part each time a specific kind of forgetting hurt.
 | Knowing how a note was established | source monitoring | two optional front matter fields on knowledge notes, `last_verified: YYYY-MM-DD` (the day someone last checked it holds) and `basis: measured / read from code / unchecked`; decision records keep a four-value `status:` (`open`, `done`, `stale`, `superseded`), and the ranking reads exactly those | "was this measured or assumed, and when was it last true" is answered by the note, not by the reader's memory |
 | Sleep consolidation | hippocampus -> cortex replay | `brain_consolidate.py` proposal | distil episodes into knowledge, mark superseded, surface contradictions - a human approves |
 | Belief tracking | orbitofrontal / anterior cingulate | the optional belief ledger, `docs/BELIEFS.md` | one falsifiable claim per belief, with its own status, separate from the episodic record of how you got there - so "is this still true" does not require re-reading history |
-| Implicit episodic trace | hippocampal indexing of what you did, not what you decided | `observe-mutations.sh` stream | every mutation leaves a one-line trace; consolidation matches traces to decisions and flags the unexplained ones |
+| Implicit episodic trace | hippocampal indexing of what you did, not what you decided | `observe-mutations.sh` stream | every tool call leaves a one-line trace (reads included since 1.9.5, a subagent's calls in their own file); consolidation matches traces to decisions and flags the unexplained ones |
+| Impulse control: hearing an idea is not acting on it | prefrontal inhibition | `word-gate-prompt.sh` + `word-gate-tool.sh` (1.9.5) | a person told "read only" or asked "why did this break?" does not start editing; a model does, because a mentioned action and an ordered action look the same to it. The gate reads the words: a read-only phrase locks writes until an explicit order, a question or a problem report is an evaluation turn, and a machine notification opens nothing |
 | Second thoughts at the moment of commitment | dorsolateral prefrontal cortex + anterior cingulate (conflict monitoring) | `decision-recall.sh` -> `scripts/brain_decision_recall.py` | a person about to commit to a decision remembers the time it went wrong. A model writes its decision record in a tool turn, where prompt recall never runs, and the words of the decision rarely match the words of the lesson against it. The hook recalls on the decision's own words and lists the research notes among the hits on their own, so the counter-evidence is on screen the moment the record exists, while one Edit still fixes it |
 | Metacognition | anterior cingulate | confidence tags on every recalled note (STRONG = both engines agreed or dense cosine over the floor, FAIR = one engine) + an explicit "no note matched this sentence - no match is not the same as no record; search by the concrete name" line when a real question finds nothing; discipline docs, `docs/DISCIPLINE.md` | knowing how much to trust what memory just handed you, knowing that you don't know (say so, label the guess a hypothesis) - and when the tool is wrong, when to stop, when to ask |
 | Source monitoring ("did I actually look, or do I just not remember?") | prefrontal reality-monitoring | `unsearched-absence-stop.sh` + `scripts/brain-search` | a person who says "there is no record of X" has usually checked; a model says it from the absence of X in its context, which after a compaction or a long turn means nothing. The gate blocks an absence claim about a named thing when nothing in the turn searched for that name, and names the two searches to run. `desk_ledger.py` feeds it: work you closed on GitHub last month is in the vault under its exact title, so the search finds it |
@@ -441,7 +468,9 @@ recall_hint: "client throttling removed from sync - decision language (2026-10-0
 Then check it the way a decision would find it: `brain-search "<a decision this note should object to>"`. A note edited
 inside an agent session is re-indexed by the write hook; after a bulk edit outside one, run
 `"$BRAIN_ROOT/.venv/bin/python" "$BRAIN_ROOT/scripts/brain_index.py" update` (on Windows the interpreter is
-`"$BRAIN_ROOT/.venv/Scripts/python.exe"`). On the author's vault 91 research and dig records were backfilled this way on 2026-10-09.
+`"$BRAIN_ROOT/.venv/Scripts/python.exe"`). The installer writes no shell profile, so in a fresh shell set the root
+first: `export BRAIN_ROOT="${BRAIN_ROOT:-$HOME/brain}"` (the hooks read it from `brain-kit.env`, your shell does not).
+On the author's vault 91 research and dig records were backfilled this way on 2026-10-09.
 For the decision query of the October incident, the record behind it went from outside the top 40 results to 8th
 overall and to the first line of the objection view.
 
@@ -450,6 +479,37 @@ Code does not pass a PreToolUse hook's plain stdout to the model, and it exits 0
 Without the dense daemon it is plain BM25: about 130 ms per decision write on that test vault. Each firing adds one
 line to `<agent-config-dir>/brain-kit-state/decision-recall.log` (time, file, notes in A, notes in B, whether the second
 query ran), so you can check whether the objection view ever finds anything on your vault.
+
+## The word gate
+
+Two hooks (1.9.5, full profile; `--word-gate=no` leaves them out, `BRAIN_WORD_GATE=0` turns them off). The prompt hook
+reads each message of yours and keeps a mode per session under `<agent-config-dir>/brain-kit-state/word-gate/`. The
+tool hook denies a tool call that changes something while the mode is locked and lets reads through.
+
+What locks: a read-only phrase in your own words ("read only", "chat only", "do not change anything"; Turkish "sadece
+sohbet", "salt oku", "sadece cevap", a bare "dokunma"). What opens: an explicit order in a sentence that is not a
+question ("go ahead", "do it", "apply it", "fix it"; Turkish "yap", "başla", "devam", "uygula", "düzelt", "yaz" and
+about fifty more verbs in their imperative, first-person-plural, passive-request and third-person forms). What is a
+warning turn, counted in `brain-kit-state/word-gate.log` and not blocked: a question, a stop word ("wait", "stop",
+"dur", "bekle"), and by default a problem report with no request in it ("the build is broken", "hata veriyor");
+`BRAIN_WORD_GATE_PROBLEM=block` makes the problem report a locked turn whose persistent mode does not change. What
+changes nothing: a task notification, a system reminder, a message from another session, a pasted or quoted text
+(the phrases are searched in your own words only), a verb that names a thing ("the save button is broken") and a
+verb inside reported speech ("I did not say read only").
+
+What counts as a change: every tool outside the read list (Read, Grep, Glob, WebSearch, WebFetch, Skill, the Code
+Mode REPL and Poll) and every Bash command outside the read-only allow list: `cat`, `grep`, `ls`, `head`, `tail`,
+`find` with its usual tests, `git log/show/diff/status/blame/grep` and a few more, with no redirection, no expansion,
+no unknown flag, and a git configuration that runs no program on a read. A subagent without isolation and a message
+to another session pass: the lock protects files, not conversation. In a Code Mode window each shell command and
+write helper inside the REPL reaches the hook on its own and is judged on its own.
+
+Measured in the author's house, Turkish prompts, 28 November to 12 December 2026, on the instance the author talks to:
+46 blocks in 14 stretches; 20 blocks were right (a "do not touch", a "let us wait", a question turn, an "explain");
+26 were wrong, and in every one of them the message held an order whose verb the list did not know ("tablola",
+"başlatsın", "geri al", "açılır"). Those verbs and forms were added on 12 December; the list in this release is that
+one. The Turkish grammar is what was measured. The English phrases (`scripts/word_gate/openers.py`, the last lines)
+are a plain word list added for this release and not measured; a question form around them does not open.
 
 ## Recall hygiene and private mode
 
@@ -612,6 +672,7 @@ Applying it is a separate, deliberate step - a hook that installed remote code b
 supply-chain hole:
 
 ```bash
+export BRAIN_ROOT="${BRAIN_ROOT:-$HOME/brain}"   # the installer writes no shell profile
 bash "$BRAIN_ROOT/scripts/update.sh"     # --dry-run to look first, --to v1.0.0 to pin a release
 ```
 

@@ -5,6 +5,87 @@ release is a git tag (`v1.0.0`) - the tag is what the update check reads, and `V
 install is what it compares against. Every tag also has a GitHub Release that carries the same section as
 this file.
 
+## [1.9.5] - 2026-12-23
+
+Two mechanisms from the author's house, one installer option, a re-run that keeps every choice, and seven documentation
+fixes from an outside reading of 1.9.4 (issue #48). The word gate blocks a changing tool call until the user gives an
+explicit order; the observation stream records every tool call, reads included, and keeps a subagent's calls apart; the
+installer can write the client's permission mode; the checkout is no longer taken for the project. Two hooks to wire and
+one matcher to move: `UPGRADE.md`, "Coming from 1.9.4". The 13 December plan for this release also named a session index
+and a dependency task graph; both were removed from the author's house on 19 December after their measurement window
+(the graph replaced three false "ready" items with three missed ones, the index added nothing the daily record did not
+say) and neither ships.
+
+### Added
+- The word gate, `hooks/word-gate-prompt.sh` (UserPromptSubmit) and `hooks/word-gate-tool.sh` (PreToolUse, every tool),
+  with the classifier in `scripts/word_gate/`. The prompt hook keeps a mode per session: a read-only phrase in the user's
+  own words locks it ("read only", "sadece sohbet", "salt oku", a bare "dokunma"), an explicit order in a sentence that is
+  not a question opens it ("go ahead", "yap", "başla", "devam", "uygula", "düzelt" and about fifty more Turkish verbs in
+  their imperative, first-person-plural, passive-request and third-person forms), a question, a stop word or a problem
+  report is a warning turn that is counted and not blocked, and machine input (a task notification, a system reminder, a
+  cross-session message) changes nothing. The tool hook denies a write, an edit or a Bash command outside a read-only
+  allow list while the mode is locked; reads, a subagent without isolation and a message to another session pass. State
+  in `<agent-config-dir>/brain-kit-state/word-gate/`, one log row per decision in `brain-kit-state/word-gate.log`.
+  `--word-gate=no` leaves the hooks out, `BRAIN_WORD_GATE=0` turns them off, `BRAIN_WORD_GATE_PROBLEM=block` makes a
+  problem report a locked turn. Measured in the author's house with Turkish prompts, 28 November to 12 December 2026:
+  46 blocks, 20 right, 26 wrong because the order's verb was not in the list; those verbs were added on 12 December and
+  the list here is that one. The English phrases are a plain word list, not measured. Ported with the 15 December change
+  for Code Mode: the REPL and Poll tools are on the read list and each command inside the REPL is judged on its own.
+- `setup.sh --permission-mode=auto|bypass|keep`: writes `permissions.defaultMode` into `<project>/.claude/settings.json`
+  (`auto` or `bypassPermissions`; `keep`, the default, writes nothing; a value you set is never overwritten).
+  `scripts/claude_settings.py` gained a `path A.B.C JSON` mode for it, which creates the objects on the way and replaces
+  none. Measured on the author's install in auto mode, 15-19 December 2026: one refusal by the client's classifier (a
+  subagent whose command carried a force push, a correct stop), one side effect (an interrupted desk message, fixed), no
+  permission prompt.
+- `BRAIN_OBSERVE_READS` (on by default): see Changed, `hooks/observe-mutations.sh`.
+
+### Changed
+- `hooks/observe-mutations.sh` runs on every tool (`PostToolUse` matcher `*`; until now `Bash|Write|Edit|MultiEdit`) and
+  writes one line per call: file tools with their path, Grep and Glob with the pattern, Agent with its description,
+  WebSearch with the query, WebFetch with the host only, the rest with the tool's name; shell reads (cat, grep, sed -n)
+  still leave no line. A subagent's calls (the `agent_id` field, else a transcript named `agent-*.jsonl`) go to
+  `_drafts/observations-agent_<instance>_<day>.md`, each line starting with eight characters of the agent id; the main file
+  stays the consolidation input, and the hyphen keeps the agent file out of its `observations_*` pattern. On the author's
+  install on 13 December about 250 of a day's 447 lines came from subagents and were read as the house's own work. Every
+  line is at most 160 characters including its prefix, and the token and password mask applies to every tool's line (until
+  now only to Bash). Measured 14-19 December with reads included: about 89 lines and 7.7 KB a day, the hook 265-275 ms.
+  `BRAIN_OBSERVE_READS=0` restores the mutation-only stream; `BRAIN_DRAFTS_DIR` puts the files elsewhere. `setup.sh` moves
+  the existing entry under the new matcher on a re-run.
+- `setup.sh` keeps every option on a re-run (B3). `brain-kit.env` now also carries `BRAIN_PROJECT`, `BRAIN_CAVEMAN`,
+  `BRAIN_IDLE_COMPACTION`, `BRAIN_THINKING_UPDATES`, `BRAIN_PRUNE_REPORT`, `BRAIN_TIMERS`, `BRAIN_PERMISSION_MODE` and
+  `BRAIN_WORD_GATE`, and a run without the flag takes each from there; the caveman question shows the earlier answer as
+  its default. Until now a re-run without the flag put each of these back to its default, and `UPGRADE.md`'s "a re-run
+  keeps every choice" held only for the root, the vault, embeddings, the profile and self-compact.
+- `setup.sh` no longer takes the checkout for the project (B2). When the project resolves to the cloned folder itself,
+  as it did in the Quick start, the installer skips the context window, the two client settings, the permission mode
+  and self-compact, prints why, and does not record the clone as `BRAIN_PROJECT`; everything user-level is installed as
+  before. Until now those writes landed in `<clone>/.claude/settings.json`.
+- `scripts/update.sh` copies `scripts/word_gate/*.py` with the other files.
+
+### Documentation
+- README "Recommended Claude Code settings": the Concise row gains the measurement on four more of the author's
+  instances (the week before against the week after the setting, 2,322 answers with a mean of 348 characters and 79
+  length-gate blocks against 1,879 with a mean of 310 and 43; one instance did not get shorter), and a row for the
+  permission mode. New sections "The word gate" and the installer options of this release; the architecture drawing and
+  the prostheses table carry the two hooks.
+- From the outside reading of 1.9.4, verified on `306be3d`: the README lists all seven installer questions (it said
+  three); the delivery gate's description matches the 1.9.3 list (an option or a question left to the human; a bare "not
+  tested" no longer blocks); the rule "coming from more than one release back, apply the sections oldest to newest"
+  moved to the top of UPGRADE; UPGRADE and WINDOWS.md carry a Windows update path (`update.sh` in Git Bash, the venv
+  interpreter where `python3` may be the Store placeholder); README commands that use `$BRAIN_ROOT` set it first, since
+  the installer writes no shell profile.
+
+### Measured on this release
+- The acceptance script for this release (59 checks in a throwaway home against the 1.9.4 tree: the observation stream,
+  the word gate, the settings writer's path mode, the installer's wiring, matcher move, checkout guard, re-run and
+  permission mode, syntax): Linux 59 of 59 on the final tree; Mac (bash 3.2.57, Python 3.9.6) 43 of 43 with the installer
+  group skipped, since the stock Mac Python is below the 3.10 the installer asks for, as on every release. The container
+  acceptance run (clean install, re-install, upgrade from 1.1.1, bash 3.2 syntax on 34 shell files, Python 3.9 compile on
+  43 scripts, secret scan, recall over 2,003 notes): 22 of 23 on the first run, the one failure being the internal-trace
+  scan, which found three lines in the new word gate files carrying names from the author's house; the names were
+  replaced and the scan re-run, 3 of 3. Clean install 4 s with 23 hook entries, upgrade from 1.1.1 rc 0 with the user's
+  settings and env kept, recall median 222 ms. Not run on Windows.
+
 ## [1.9.4] - 2026-12-12
 
 One documentation release (issue #46): the consolidation skill's task text, the lines a model hands to its subagent, is

@@ -3,7 +3,9 @@
 # Usage: ./setup.sh [--minimal|--full] [--no-embed] [--project=DIR] [--context-window=<N|auto>] [--self-compact=<session|no>]
 #                   [--caveman=<yes|no>] [--desk-repos="owner/a owner/b"] [--no-timers] [--yes-defaults]
 #                   [--idle-compaction=<off|keep>] [--thinking-updates=<off|keep>] [--prune-report=<yes|no>]
-#   --minimal          16 of the 21 hook entries: no postwrite check, no mutation log, no Stop gates; no consolidation skill.
+#                   [--permission-mode=<auto|bypass|keep>] [--word-gate=<yes|no>]
+#   --minimal          16 of the 23 hook entries: no postwrite check, no observation stream, no word gate, no Stop gates;
+#                      no consolidation skill.
 #                      Recorded as BRAIN_PROFILE in brain-kit.env, so a re-run keeps it; --full switches back.
 #   --no-embed         BM25 recall only: no torch, no model download, embedding hook and sweeper stay idle
 #   --project=DIR      the project whose .claude/settings.json and CLAUDE.md the opt-ins touch (default:
@@ -28,12 +30,20 @@
 #                      "keep" writes nothing. Takes effect in the running session; no restart.
 #   --prune-report=    "yes" (default, 1.9.3) schedules scripts/prune_report.py (Monday 06:10, even ISO weeks) with the
 #                      other timers; "no" leaves it to be run by hand
+#   --permission-mode= "auto" (1.9.5) writes permissions.defaultMode = "auto" into <project>/.claude/settings.json: the
+#                      client's own classifier stops a destructive step and asks about nothing else; "bypass" writes
+#                      "bypassPermissions"; "keep" (default) writes nothing. A value you set yourself is never overwritten.
+#   --word-gate=       "yes" (default in the full profile, 1.9.5) wires the word gate: until the user gives an explicit
+#                      order, a tool call that changes something is blocked and the reason says so; "no" leaves it out.
+#                      Turkish orders are what was measured; see README "The word gate".
+#   A re-run without a flag keeps the earlier install's choice for every option above (1.9.5; until 1.9.4 only the root,
+#   the vault, embeddings, the profile and self-compact were kept).
 # Env: BRAIN_ROOT (~/brain) . BRAIN_DIR (<root>/vault) . CLAUDE_CONFIG_DIR (~/.claude) .
 #      BRAIN_INSTANCE (main).  Idempotent: never overwrites notes, settings or existing skills. A re-run takes its
 #      defaults from the existing <config>/brain-kit.env and keeps every line you added to that file.
 set -euo pipefail
 KIT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROFILE=""; EMBED=""; PROJECT=""; CTXWIN=""; SELFC=""; CAVE=""; DESK=""; TIMERS=1; YESDEF=0; IDLEC="off"; THINK="off"; PRUNE="yes"
+PROFILE=""; EMBED=""; PROJECT=""; CTXWIN=""; SELFC=""; CAVE=""; DESK=""; TIMERS=""; YESDEF=0; IDLEC=""; THINK=""; PRUNE=""; PERM=""; WGATE=""
 for a in "$@"; do case "$a" in
   --minimal) PROFILE=minimal ;;
   --full) PROFILE=full ;;
@@ -48,15 +58,15 @@ for a in "$@"; do case "$a" in
   --idle-compaction=*) IDLEC="${a#*=}" ;;
   --thinking-updates=*) THINK="${a#*=}" ;;
   --prune-report=*) PRUNE="${a#*=}" ;;
-  -h|--help) sed -n '2,33p' "$0"; exit 0 ;;
+  --permission-mode=*) PERM="${a#*=}" ;;
+  --word-gate=*) WGATE="${a#*=}" ;;
+  -h|--help) sed -n '2,43p' "$0"; exit 0 ;;
   *) echo "unknown flag: $a" >&2; exit 2 ;;
 esac; done
 say(){ printf '\n== %s\n' "$1"; }
 ok(){ printf '   ok  %s\n' "$1"; }
 die(){ printf '\nFAILED: %s\n' "$1" >&2; exit 1; }
-case "$IDLEC" in off|keep) ;; *) die "--idle-compaction takes off or keep (got '$IDLEC')" ;; esac
-case "$THINK" in off|keep) ;; *) die "--thinking-updates takes off or keep (got '$THINK')" ;; esac
-case "$PRUNE" in yes|no) ;; *) die "--prune-report takes yes or no (got '$PRUNE')" ;; esac
+# The option values are checked further down, after the earlier install's choices are read (1.9.5, B3).
 # Windows (docs/WINDOWS.md): Claude Code runs hooks in Git Bash (Git for Windows), so that is the shell this installer
 # supports there. A path given in the Windows form (C:\Users\me\brain) is stored in Git Bash's form (/c/Users/me/brain),
 # the form $HOME has and the hooks compare against. PYTHONUTF8: the Python steps below read and write settings.json
@@ -68,7 +78,7 @@ CLAUDE_DIR="$(posix "${CLAUDE_CONFIG_DIR:-$HOME/.claude}")"
 # Upgrade keeps your settings (1.2.0): the values an earlier install wrote to <config>/brain-kit.env are this run's
 # defaults. The file is read in a subshell with those variables unset, so its own values come through rather than the
 # ones its "${VAR:-...}" form would take from this shell. A flag, an answer or an exported variable still wins.
-OWNED="BRAIN_ROOT BRAIN_DIR BRAIN_EMBED BRAIN_INDEX BRAIN_UPDATE_CHECK BRAIN_UPDATE_REMOTE BRAIN_SELF_COMPACT BRAIN_PROFILE"
+OWNED="BRAIN_ROOT BRAIN_DIR BRAIN_EMBED BRAIN_INDEX BRAIN_UPDATE_CHECK BRAIN_UPDATE_REMOTE BRAIN_SELF_COMPACT BRAIN_PROFILE BRAIN_PROJECT BRAIN_CAVEMAN BRAIN_IDLE_COMPACTION BRAIN_THINKING_UPDATES BRAIN_PRUNE_REPORT BRAIN_TIMERS BRAIN_PERMISSION_MODE BRAIN_WORD_GATE"
 prior_env(){ # $1 = env file -> PREV_<name> for each variable above (empty when the file or the line is missing)
   for v in $OWNED; do eval "PREV_$v=''"; done
   [ -f "$1" ] || return 0
@@ -77,7 +87,7 @@ prior_env(){ # $1 = env file -> PREV_<name> for each variable above (empty when 
 }
 prior_env "$CLAUDE_DIR/brain-kit.env"; CLAUDE_DIR0="$CLAUDE_DIR"
 BRAIN_ROOT="${BRAIN_ROOT:-${PREV_BRAIN_ROOT:-$HOME/brain}}"
-PROJECT="${PROJECT:-${CLAUDE_PROJECT_DIR:-$PWD}}"
+PROJECT="${PROJECT:-${CLAUDE_PROJECT_DIR:-${PREV_BRAIN_PROJECT:-$PWD}}}"   # 1.9.5 (B3): a re-run keeps the earlier project
 ASK=0; [ -t 0 ] && [ "$YESDEF" = "0" ] && ASK=1
 if [ "$ASK" = "1" ]; then
   read -r -p "brain root [$BRAIN_ROOT]: " _a || true; [ -n "${_a:-}" ] && BRAIN_ROOT="$_a"
@@ -99,6 +109,21 @@ fi
 [ -n "$PROFILE" ] || PROFILE="${BRAIN_PROFILE:-${PREV_BRAIN_PROFILE:-full}}"
 case "$PROFILE" in full|minimal) ;; *) die "BRAIN_PROFILE takes 'full' or 'minimal' (got '$PROFILE')" ;; esac
 PROJECT="${PROJECT%/}"
+# 1.9.5 (B3): without a flag, every option keeps the earlier install's choice; a flag, an exported value or an answer wins.
+IDLEC="${IDLEC:-${PREV_BRAIN_IDLE_COMPACTION:-off}}"; THINK="${THINK:-${PREV_BRAIN_THINKING_UPDATES:-off}}"
+PRUNE="${PRUNE:-${PREV_BRAIN_PRUNE_REPORT:-yes}}"; TIMERS="${TIMERS:-${PREV_BRAIN_TIMERS:-1}}"
+PERM="${PERM:-${PREV_BRAIN_PERMISSION_MODE:-keep}}"
+# The word gate: on in the full profile unless --word-gate=no (a re-run keeps the answer); off in the minimal profile
+# unless --word-gate=yes is given.
+if [ -z "$WGATE" ]; then if [ "$PROFILE" = minimal ]; then WGATE=no; else WGATE="${PREV_BRAIN_WORD_GATE:-yes}"; fi; fi
+case "$IDLEC" in off|keep) ;; *) die "--idle-compaction takes off or keep (got '$IDLEC')" ;; esac
+case "$THINK" in off|keep) ;; *) die "--thinking-updates takes off or keep (got '$THINK')" ;; esac
+case "$PRUNE" in yes|no) ;; *) die "--prune-report takes yes or no (got '$PRUNE')" ;; esac
+case "$PERM" in auto|bypass|keep) ;; *) die "--permission-mode takes auto, bypass or keep (got '$PERM')" ;; esac
+case "$WGATE" in yes|no) ;; *) die "--word-gate takes yes or no (got '$WGATE')" ;; esac
+# 1.9.5 (B2): the checkout itself is not a project. Quick start runs ./setup.sh inside the clone, where PROJECT defaulted
+# to $PWD, so the project writes (context window, client settings, self-compact) landed in the clone's own .claude/.
+PROJ_IS_KIT=0; [ "$(cd "$PROJECT" 2>/dev/null && pwd -P)" = "$(cd "$KIT" && pwd -P)" ] && PROJ_IS_KIT=1
 # The context-window opt-in (23 Sep 2026; 1.2.0: the suggestion is "auto"). "auto" writes nothing: the hooks use the
 # model's own window (200k, or 1M for a "[1m]" model), and context-inject.sh clips a configured window to it. A number
 # narrows the window through CLAUDE_CODE_AUTO_COMPACT_WINDOW in the project's .claude/settings.json; the hooks' warning
@@ -128,15 +153,17 @@ if [ "$WIN" = 1 ] && [ "$SELFC" != "no" ] && [ -n "$SELFC" ]; then
   echo "   self-compact needs tmux, which Git Bash on Windows does not have - not installed"; SELFC=no
 fi
 case "$SELFC" in no|NO|n|N|"") SELFC=no ;; *[!A-Za-z0-9_.:-]*) die "--self-compact takes a tmux session name or 'no' (got '$SELFC')" ;; esac
+[ "$PROJ_IS_KIT" = 1 ] && [ "$SELFC" != no ] && { echo "   self-compact not installed: the project is this checkout (step 8 says how)"; SELFC=no; }
 # caveman: asked, default yes (1.8.0, issue #29). 1.2.0 to 1.7.1 defaulted to no, and until 1.1.1 it was copied into
 # <config>/skills on every install without a word in any document. It is a style choice the person installing makes,
 # in the question or with --caveman=no; the default is yes because compressed replies are the largest saving on a
 # token budget (about 65-75% fewer output tokens) and the skill touches no memory feature.
 if [ -z "$CAVE" ]; then
-  CAVE=yes
+  CAVE="${PREV_BRAIN_CAVEMAN:-yes}"   # 1.9.5 (B3): a re-run keeps the earlier answer
   if [ "$ASK" = "1" ]; then
-    read -r -p "Install the caveman skill? The agent then answers in compressed prose (about 65-75% fewer output tokens) in every session of every project - it is a user-level skill. [Y/n] " _k || true
-    case "${_k:-}" in n|N|no|NO) CAVE=no ;; esac
+    _yn="[Y/n]"; [ "$CAVE" = "no" ] && _yn="[y/N]"
+    read -r -p "Install the caveman skill? The agent then answers in compressed prose (about 65-75% fewer output tokens) in every session of every project - it is a user-level skill. $_yn " _k || true
+    case "${_k:-}" in n|N|no|NO) CAVE=no ;; y|Y|yes|YES) CAVE=yes ;; esac
   fi
 fi
 case "$CAVE" in yes|YES|y|Y) CAVE=yes ;; no|NO|n|N|"") CAVE=no ;; *) die "--caveman takes 'yes' or 'no' (got '$CAVE')" ;; esac
@@ -153,7 +180,8 @@ VAULT="$(posix "${BRAIN_DIR:-${_pd:-$BRAIN_ROOT/vault}}")"; HOOKS="$BRAIN_ROOT/h
 SETTINGS="$CLAUDE_DIR/settings.json"; INST="${BRAIN_INSTANCE:-main}"
 say "brain-kit installer (profile=$PROFILE, embeddings=$EMBED)"
 echo "   root=$BRAIN_ROOT   vault=$VAULT   config=$CLAUDE_DIR   instance=$INST"
-echo "   project=$PROJECT   context-window=$CTXWIN   self-compact=$SELFC   caveman=$CAVE   desk-ledger=${DESK:-skipped}"
+echo "   project=$PROJECT   context-window=$CTXWIN   self-compact=$SELFC   caveman=$CAVE   permission-mode=$PERM   word-gate=$WGATE   desk-ledger=${DESK:-skipped}"
+[ "$PROJ_IS_KIT" = 1 ] && echo "   the project is this checkout: the project writes are skipped (run from your project, or pass --project=DIR)"
 [ -n "${PREV_BRAIN_ROOT:-}" ] && echo "   defaults taken from the existing $CLAUDE_DIR/brain-kit.env (your own lines in it are kept)"
 PYBIN=""
 # A name that is on PATH but does not run is skipped, not fatal: on Windows `python3` and `python` can be the
@@ -206,6 +234,7 @@ else
 fi
 say "(3/8) scripts, hooks, environment file"
 cp -f "$KIT"/scripts/*.py "$BRAIN_ROOT/scripts/"
+mkdir -p "$BRAIN_ROOT/scripts/word_gate"; cp -f "$KIT"/scripts/word_gate/*.py "$BRAIN_ROOT/scripts/word_gate/"   # 1.9.5
 cp -f "$KIT"/scripts/*.sh "$BRAIN_ROOT/scripts/" 2>/dev/null || true
 cp -f "$KIT/scripts/brain-search" "$BRAIN_ROOT/scripts/brain-search"
 chmod +x "$BRAIN_ROOT"/scripts/*.sh "$BRAIN_ROOT/scripts/brain-search" 2>/dev/null || true
@@ -278,7 +307,15 @@ NEWL=$(printf '%s="${%s:-%s}"\n' \
   BRAIN_UPDATE_CHECK BRAIN_UPDATE_CHECK "$(q "${PREV_BRAIN_UPDATE_CHECK:-1}")" \
   BRAIN_UPDATE_REMOTE BRAIN_UPDATE_REMOTE "$(q "${PREV_BRAIN_UPDATE_REMOTE:-$ORIGIN}")" \
   BRAIN_SELF_COMPACT BRAIN_SELF_COMPACT "$SC_ON" \
-  BRAIN_PROFILE BRAIN_PROFILE "$PROFILE")
+  BRAIN_PROFILE BRAIN_PROFILE "$PROFILE" \
+  BRAIN_PROJECT BRAIN_PROJECT "$(q "$([ "$PROJ_IS_KIT" = 1 ] && printf '%s' "${PREV_BRAIN_PROJECT:-}" || printf '%s' "$PROJECT")")" \
+  BRAIN_CAVEMAN BRAIN_CAVEMAN "$CAVE" \
+  BRAIN_IDLE_COMPACTION BRAIN_IDLE_COMPACTION "$IDLEC" \
+  BRAIN_THINKING_UPDATES BRAIN_THINKING_UPDATES "$THINK" \
+  BRAIN_PRUNE_REPORT BRAIN_PRUNE_REPORT "$PRUNE" \
+  BRAIN_TIMERS BRAIN_TIMERS "$TIMERS" \
+  BRAIN_PERMISSION_MODE BRAIN_PERMISSION_MODE "$PERM" \
+  BRAIN_WORD_GATE BRAIN_WORD_GATE "$WGATE")
 SRC=/dev/null
 [ -f "$ENVF" ] && { cp -p "$ENVF" "$ENVF.bak.$(date +%s)"; SRC="$ENVF"; }
 { [ "$SRC" = /dev/null ] && echo "# written by brain-kit setup.sh - every hook sources this. A variable exported before a hook or script starts wins over every line of this file, whatever its form (1.9.2, issue #24); lines you add are kept on re-runs."
@@ -306,10 +343,12 @@ W=("UserPromptSubmit::::session-instance-bind.sh"   # first: every later hook re
    "SessionStart::compact::sessionstart-compact-pointer.sh"
    "SessionStart::startup|resume::update-notice.sh")
 [ "$PROFILE" = "full" ] && W+=("PostToolUse::Write|Edit::postwrite-check.sh"
-                               "PostToolUse::Bash|Write|Edit|MultiEdit::observe-mutations.sh"
+                               "PostToolUse::*::observe-mutations.sh"   # 1.9.5: every tool, reads included (was Bash|Write|Edit|MultiEdit); the merge below moves the old entry
                                "Stop::::identical-answer-stop.sh"
                                "Stop::::unsearched-absence-stop.sh"    # "no record of X" without a search for X
                                "Stop::::delivery-gate-stop.sh")        # 1.9.2: an answer that ends on "not tested" or "let me know if"
+[ "$WGATE" = "yes" ] && W+=("UserPromptSubmit::::word-gate-prompt.sh"   # 1.9.5: the session's mode from the user's words
+                            "PreToolUse::::word-gate-tool.sh")          # 1.9.5: a changing tool is denied while the mode is locked
 "$PYBIN" - "$SETTINGS" "$HOOKS" "${W[@]}" <<'PY' || die "settings merge failed (restore the .bak)"
 import json, sys, pathlib
 p = pathlib.Path(sys.argv[1]); hd = sys.argv[2]
@@ -429,8 +468,13 @@ if [ -n "$DESK" ]; then
     echo "   first run by hand: python3 \"$BRAIN_ROOT/scripts/desk_ledger.py\""
   else echo "   desk ledger skipped: gh is not on PATH"; fi
 else ok "desk ledger skipped (no repos given)"; fi
-say "(8/8) opt-ins: context window, self-compact, two Claude Code settings"
-PS="$PROJECT/.claude/settings.json"; mkdir -p "$PROJECT/.claude"
+say "(8/8) opt-ins: context window, self-compact, Claude Code settings"
+PS="$PROJECT/.claude/settings.json"
+if [ "$PROJ_IS_KIT" = 1 ]; then
+  echo "   the project is the brain-kit checkout itself ($PROJECT): nothing is written into it. Run ./setup.sh from your"
+  echo "   project directory, or with --project=DIR, to set the context window, the client settings and self-compact there (1.9.5)."
+  CTXWIN=auto; IDLEC=keep; THINK=keep; PERM=keep
+else mkdir -p "$PROJECT/.claude"; fi
 if [ "$CTXWIN" != "auto" ]; then
   "$PYBIN" "$KIT/scripts/claude_settings.py" "$PS" env CLAUDE_CODE_AUTO_COMPACT_WINDOW "$CTXWIN" --force >/dev/null || die "could not write $PS"
   ok "CLAUDE_CODE_AUTO_COMPACT_WINDOW=$CTXWIN written to $PS"
@@ -443,6 +487,15 @@ else ok "idleCompaction left alone (--idle-compaction=keep)"; fi
 if [ "$THINK" = "off" ]; then
   R=$("$PYBIN" "$KIT/scripts/claude_settings.py" "$PS" env CLAUDE_CODE_THINKING_DISPLAY_UPDATES 0 2>&1) && ok "$R (an answer written between tool calls stays on screen; takes effect in the running session; --thinking-updates=keep writes nothing)" || echo "   $R"
 else ok "thinking-display updates left alone (--thinking-updates=keep)"; fi
+# Permission mode (1.9.5): the author's instances run the client's auto mode, measured 15-19 Dec 2026 on the author's own
+# install: one refusal by the client's classifier (a subagent whose command carried a force push, a correct stop), one side
+# effect (an interrupted desk message, fixed), no permission prompt. "keep" writes nothing; an existing value stays.
+case "$PERM" in
+  auto|bypass)
+    _pv=auto; [ "$PERM" = bypass ] && _pv=bypassPermissions
+    R=$("$PYBIN" "$KIT/scripts/claude_settings.py" "$PS" path permissions.defaultMode "\"$_pv\"" 2>&1) && ok "$R (the launch flag claude --permission-mode $_pv does the same for one session)" || echo "   $R" ;;
+  *) ok "permission mode left alone (--permission-mode=keep)" ;;
+esac
 SC="$BRAIN_ROOT/scripts/self-compact.sh"
 if [ "$SELFC" != "no" ]; then
   chmod +x "$SC"

@@ -8,7 +8,7 @@
 #   --to       install this exact tag instead of the newest one (downgrades allowed, deliberately)
 #   --dry-run  show what would change and stop
 #
-# What it touches: $BRAIN_ROOT/hooks, $BRAIN_ROOT/scripts, $BRAIN_ROOT/patterns, $BRAIN_ROOT/docs (1.2.0: the hooks
+# What it touches: $BRAIN_ROOT/hooks, $BRAIN_ROOT/scripts (1.9.5: and scripts/word_gate), $BRAIN_ROOT/patterns, $BRAIN_ROOT/docs (1.2.0: the hooks
 # point at <root>/docs), $BRAIN_ROOT/VERSION, and (1.2.3) the skills setup.sh installs - caveman, five-gates,
 # brain-consolidate - where one is already in <config>/skills. Never the vault, never your settings.json (global or
 # per project), never a CLAUDE.md, never a skill of your own, and it adds no skill you did not install.
@@ -86,7 +86,7 @@ fi
 CHANGED=""; MODIFIED=""
 # the list comes from the release, not from the current directory - a glob here would expand
 # against wherever the user happened to run this from and quietly find nothing.
-FILES=$(cd "$WORK/new" && ls -1 hooks/*.sh scripts/*.py scripts/*.sh scripts/brain-search scripts/systemd/* patterns/* docs/*.md 2>/dev/null || true)
+FILES=$(cd "$WORK/new" && ls -1 hooks/*.sh scripts/*.py scripts/word_gate/*.py scripts/*.sh scripts/brain-search scripts/systemd/* patterns/* docs/*.md 2>/dev/null || true)   # 1.9.5: scripts/word_gate/
 for rel in $FILES; do
   inst="$BRAIN_ROOT/$rel"
   if [ ! -e "$inst" ] || ! cmp -s "$inst" "$WORK/new/$rel"; then CHANGED="$CHANGED $rel"; fi
