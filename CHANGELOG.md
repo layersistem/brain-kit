@@ -84,7 +84,15 @@ say) and neither ships.
   43 scripts, secret scan, recall over 2,003 notes): 22 of 23 on the first run, the one failure being the internal-trace
   scan, which found three lines in the new word gate files carrying names from the author's house; the names were
   replaced and the scan re-run, 3 of 3. Clean install 4 s with 23 hook entries, upgrade from 1.1.1 rc 0 with the user's
-  settings and env kept, recall median 222 ms. Not run on Windows.
+  settings and env kept, recall median 222 ms.
+- Windows, measured after the release on the same day, on a fresh Windows 11 Enterprise Evaluation 26H2 virtual machine
+  (8 GB, no Git, no Python, no jq) set up along WINDOWS.md: the winget step failed in an SSH session with
+  `0x8a15000f` and the page's download path was used instead (Git 2.56.1, Python 3.12.10, jq 1.8.2); then the
+  acceptance script 59 of 59 in Git Bash, a real `--no-embed` install rc 0 with 23 hook entries, `install-check.sh`
+  5 of 5, the observation stream and the word gate exercised on the installed hooks, and the upgrade from a 1.9.4
+  install moved the observe entry under `*` once (23 entries). The acceptance script itself needed three Windows
+  changes (a `--binary` jq for the raw trees, CR-tolerant state reading, the installer's `C:/` path form for the
+  seeded 1.9.4 entry); the kit did not.
 
 ## [1.9.4] - 2026-12-12
 
